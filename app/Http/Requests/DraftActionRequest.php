@@ -38,6 +38,7 @@ class DraftActionRequest extends FormRequest
                     'set_stage_mode',
                     'set_draft_layout',
                     'set_bgm_volume',
+                    'set_standby_view',
                     'set_scene',
                 ]),
             ],
@@ -51,7 +52,9 @@ class DraftActionRequest extends FormRequest
             'stage_mode' => ['required_if:action,set_stage_mode', 'string', Rule::in(['spotlight', 'camera'])],
             'draft_layout' => ['required_if:action,set_draft_layout', 'string', Rule::in(['classic', 'bottom_dock'])],
             'bgm_volume' => ['required_if:action,set_bgm_volume', 'numeric', 'min:0', 'max:1'],
-            'scene' => ['required_if:action,set_scene', 'string', Rule::in(['standby', 'draft', 'analysis', 'ingame', 'victory'])],
+            'standby_view' => ['required_if:action,set_standby_view', 'string', Rule::in(['loop', 'bracket', 'match'])],
+            'standby_loop_seconds' => ['sometimes', 'integer', 'min:3', 'max:120'],
+            'scene' => ['required_if:action,set_scene', 'string', Rule::in(['standby', 'bracket', 'draft', 'analysis', 'ingame', 'victory'])],
         ];
     }
 }

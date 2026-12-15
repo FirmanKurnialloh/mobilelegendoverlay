@@ -468,9 +468,6 @@ function HeroStatSpotlightCard({
                             />
                         </span>
                     </div>
-                    <div className="text-[clamp(11px,0.95cqw,18px)] font-semibold text-[#CBD5E1]">
-                        READY FOR DRAFT PICK - PILIH HERO DI PANEL UNTUK MENAMPILKAN STAT META HERO
-                    </div>
                 </div>
             </div>
         );
@@ -970,8 +967,12 @@ export default function DraftOverlayCanvas({
     const redBans = draft.red_bans || [null, null, null, null, null];
     const bluePicks = draft.blue_picks || [null, null, null, null, null];
     const redPicks = draft.red_picks || [null, null, null, null, null];
-    const blueCoach = draft.blue_coach_name || '[COACH A]';
-    const redCoach = draft.red_coach_name || '[COACH B]';
+    const cleanCoach = (name) => {
+        const value = String(name ?? '').trim();
+        return value === '' || /^\[COACH[^\]]*\]$/i.test(value) ? '' : value;
+    };
+    const blueCoach = cleanCoach(draft.blue_coach_name);
+    const redCoach = cleanCoach(draft.red_coach_name);
     const bluePlayers = match.blue_players || [];
     const redPlayers = match.red_players || [];
     const stageMode = draft.stage_mode || 'spotlight';
@@ -1526,15 +1527,21 @@ export default function DraftOverlayCanvas({
                 {/* Row 1: Coach + 5 Bans | Active Phase Strip | 5 Bans + Coach */}
                 <div className="grid grid-cols-[1fr_0.58fr_1fr] items-stretch gap-2">
                     {/* Blue Coach + 5 Blue Bans */}
-                    <div className="grid grid-cols-[1.18fr_repeat(5,minmax(0,1fr))] items-stretch gap-1">
-                        <div className="flex flex-col justify-center border border-[#2DD4BF]/45 border-l-4 border-l-[#3B82F6] bg-[#0A2236] px-2.5 py-1">
-                            <div className="truncate text-[clamp(13px,1.2cqw,23px)] font-extrabold leading-tight text-[#F1F5F9]">
-                                {blueCoach}
+                    <div
+                        className={`grid items-stretch gap-1 ${
+                            blueCoach ? 'grid-cols-[1.18fr_repeat(5,minmax(0,1fr))]' : 'grid-cols-5'
+                        }`}
+                    >
+                        {blueCoach && (
+                            <div className="flex flex-col justify-center border border-[#2DD4BF]/45 border-l-4 border-l-[#3B82F6] bg-[#0A2236] px-2.5 py-1">
+                                <div className="truncate text-[clamp(13px,1.2cqw,23px)] font-extrabold leading-tight text-[#F1F5F9]">
+                                    {blueCoach}
+                                </div>
+                                <div className="text-[clamp(10px,0.8cqw,15px)] font-bold tracking-wider text-[#CBD5E1]">
+                                    COACH
+                                </div>
                             </div>
-                            <div className="text-[clamp(10px,0.8cqw,15px)] font-bold tracking-wider text-[#CBD5E1]">
-                                COACH
-                            </div>
-                        </div>
+                        )}
                         {blueBans.map((heroId, idx) => {
                             const hero = heroId ? heroMap.get(Number(heroId)) : null;
                             const isTarget =
@@ -1571,7 +1578,11 @@ export default function DraftOverlayCanvas({
                     </div>
 
                     {/* 5 Red Bans (Right-to-Left) + Red Coach */}
-                    <div className="grid grid-cols-[repeat(5,minmax(0,1fr))_1.18fr] items-stretch gap-1">
+                    <div
+                        className={`grid items-stretch gap-1 ${
+                            redCoach ? 'grid-cols-[repeat(5,minmax(0,1fr))_1.18fr]' : 'grid-cols-5'
+                        }`}
+                    >
                         {[4, 3, 2, 1, 0].map((idx) => {
                             const heroId = redBans[idx];
                             const hero = heroId ? heroMap.get(Number(heroId)) : null;
@@ -1591,14 +1602,16 @@ export default function DraftOverlayCanvas({
                                 />
                             );
                         })}
-                        <div className="flex flex-col justify-center border border-[#2DD4BF]/45 border-r-4 border-r-[#DC2626] bg-[#0A2236] px-2.5 py-1 text-right">
-                            <div className="truncate text-[clamp(13px,1.2cqw,23px)] font-extrabold leading-tight text-[#F1F5F9]">
-                                {redCoach}
+                        {redCoach && (
+                            <div className="flex flex-col justify-center border border-[#2DD4BF]/45 border-r-4 border-r-[#DC2626] bg-[#0A2236] px-2.5 py-1 text-right">
+                                <div className="truncate text-[clamp(13px,1.2cqw,23px)] font-extrabold leading-tight text-[#F1F5F9]">
+                                    {redCoach}
+                                </div>
+                                <div className="text-[clamp(10px,0.8cqw,15px)] font-bold tracking-wider text-[#CBD5E1]">
+                                    COACH
+                                </div>
                             </div>
-                            <div className="text-[clamp(10px,0.8cqw,15px)] font-bold tracking-wider text-[#CBD5E1]">
-                                COACH
-                            </div>
-                        </div>
+                        )}
                     </div>
                 </div>
 

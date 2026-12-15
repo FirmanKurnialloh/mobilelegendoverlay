@@ -10,6 +10,7 @@ import {
     stopSceneBacksound,
 } from '../lib/draftSfx';
 import DraftAnalysisOverlayCanvas from './DraftAnalysisOverlayCanvas';
+import BracketOverlayCanvas from './BracketOverlayCanvas';
 import DraftOverlayCanvas from './DraftOverlayCanvas';
 import InGameOverlayCanvas from './InGameOverlayCanvas';
 import LogoImage from './LogoImage';
@@ -19,6 +20,7 @@ import VictoryOverlayCanvas from './VictoryOverlayCanvas';
 
 const SCENE_TITLES = {
     standby: 'PRE-MATCH SCHEDULE',
+    bracket: 'TOURNAMENT BRACKET',
     draft: 'DRAFT PICK STAGE',
     analysis: 'LINEUP & DRAFT ANALYSIS',
     ingame: 'IN-GAME LIVE HUD',
@@ -68,7 +70,7 @@ export default function SceneTransitionStage({
         }
 
         preloadSceneAudio();
-        startSceneBacksound(displayedScene);
+        startSceneBacksound(displayedScene === 'bracket' ? 'standby' : displayedScene);
 
         return () => {
             stopLoopingBacksound();
@@ -169,6 +171,12 @@ export default function SceneTransitionStage({
             {displayedScene === 'standby' ? (
                 <StandbyOverlayCanvas
                     key={`standby-${sceneNonce}`}
+                    match={match}
+                    backdrop={backdrop}
+                    transparent={transparent}
+                />
+            ) : displayedScene === 'bracket' ? (
+                <BracketOverlayCanvas
                     match={match}
                     backdrop={backdrop}
                     transparent={transparent}

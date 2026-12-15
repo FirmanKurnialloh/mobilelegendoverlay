@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Button } from './Button';
 
-export function Dialog({ open, onClose, title, subtitle, large = false, footer = null, children }) {
+export function Dialog({ open, onClose, title, subtitle, large = false, wide = false, footer = null, children }) {
     useEffect(() => {
         if (!open) {
             return undefined;
@@ -33,7 +33,7 @@ export function Dialog({ open, onClose, title, subtitle, large = false, footer =
         >
             <div
                 className={`max-h-[90vh] w-full overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-2xl ${
-                    large ? 'max-w-[780px]' : 'max-w-[600px]'
+                    wide ? 'max-w-[1140px]' : large ? 'max-w-[780px]' : 'max-w-[600px]'
                 }`}
             >
                 <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">

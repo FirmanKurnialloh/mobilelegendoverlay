@@ -57,6 +57,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/studio/events', [StudioEventController::class, 'store'])->name('studio.events.store');
     Route::post('/studio/events/{event}', [StudioEventController::class, 'update'])->name('studio.events.update');
     Route::post('/studio/events/{event}/activate', [StudioEventController::class, 'activate'])->name('studio.events.activate');
+    Route::delete('/studio/events/{event}/stats', [StudioEventController::class, 'resetStats'])->name('studio.events.stats.reset');
     Route::delete('/studio/events/{event}', [StudioEventController::class, 'destroy'])->name('studio.events.destroy');
 
     Route::get('/studio/teams/import-template', [StudioTeamController::class, 'importTemplate'])->name('studio.teams.import_template');
@@ -65,7 +66,13 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/studio/teams/{team}', [StudioTeamController::class, 'update'])->name('studio.teams.update');
     Route::delete('/studio/teams/{team}', [StudioTeamController::class, 'destroy'])->name('studio.teams.destroy');
 
+    Route::get('/studio/matches/import-template', [StudioMatchController::class, 'importTemplate'])->name('studio.matches.import_template');
+    Route::post('/studio/events/{event}/matches/import', [StudioMatchController::class, 'import'])->name('studio.matches.import');
     Route::post('/studio/events/{event}/matches', [StudioMatchController::class, 'store'])->name('studio.matches.store');
+    Route::post('/studio/events/{event}/bracket', [StudioMatchController::class, 'generateBracket'])->name('studio.bracket.generate');
+    Route::delete('/studio/events/{event}/bracket', [StudioMatchController::class, 'clearBracket'])->name('studio.bracket.clear');
+    Route::delete('/studio/events/{event}/matches', [StudioMatchController::class, 'reset'])->name('studio.matches.reset');
+    Route::delete('/studio/events/{event}/teams', [StudioTeamController::class, 'reset'])->name('studio.teams.reset');
     Route::post('/studio/matches/{match}/activate', [StudioMatchController::class, 'activate'])->name('studio.matches.activate');
     Route::delete('/studio/matches/{match}', [StudioMatchController::class, 'destroy'])->name('studio.matches.destroy');
 

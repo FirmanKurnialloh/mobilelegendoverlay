@@ -182,7 +182,11 @@ class DraftController extends Controller
                     $stageMode = $draft['stage_mode'] ?? 'spotlight';
                     $draftLayout = $draft['draft_layout'] ?? 'classic';
                     $bgmVolume = $draft['bgm_volume'] ?? 0.25;
+                    $standbyView = $draft['standby_view'] ?? 'loop';
+                    $standbyLoopSeconds = $draft['standby_loop_seconds'] ?? 10;
                     $draft = OverlayMatch::defaultDraftState();
+                    $draft['standby_view'] = $standbyView;
+                    $draft['standby_loop_seconds'] = $standbyLoopSeconds;
                     $draft['blue_coach_name'] = $blueCoach;
                     $draft['red_coach_name'] = $redCoach;
                     $draft['stage_mode'] = $stageMode;
@@ -255,6 +259,13 @@ class DraftController extends Controller
 
                 case 'set_bgm_volume':
                     $draft['bgm_volume'] = round(max(0.0, min(1.0, (float) $validated['bgm_volume'])), 2);
+                    break;
+
+                case 'set_standby_view':
+                    $draft['standby_view'] = (string) $validated['standby_view'];
+                    if (isset($validated['standby_loop_seconds'])) {
+                        $draft['standby_loop_seconds'] = (int) $validated['standby_loop_seconds'];
+                    }
                     break;
 
                 case 'set_scene':

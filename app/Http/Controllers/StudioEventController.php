@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreEventRequest;
 use App\Http\Requests\UpdateEventRequest;
+use App\Models\MatchGame;
 use App\Models\OverlayMatch;
 use App\Models\Team;
 use App\Models\TournamentEvent;
+use App\Services\MatchHistoryService;
 use App\Services\StudioStateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -140,6 +142,40 @@ class StudioEventController extends Controller
         }
 
         return response()->json($studio->buildPayload($event));
+    }
+
+    public function resetStats(
+        TournamentEvent $event,
+        MatchHistoryService $history,
+        StudioStateService $studio,
+    ): JsonResponse {
+        DB::transaction(function () use ($event, $history): void {
+            $eventSlug = $history->resolveEventSlug($event->name);
+            $eventMatchIds = OverlayMatch::query()
+                ->where('tournament_event_id', $event->id)
+                ->pluck('id')
+                ->all();
+
+            MatchGame::query()
+                ->where(function ($query) use ($eventSlug, $eventMatchIds): void {
+                    $query->where('event_slug', $eventSlug);
+                    if ($eventMatchIds !== []) {
+                        $query->orWhereIn('overlay_match_id', $eventMatchIds);
+                    }
+                })
+                ->delete();
+
+            if ($eventMatchIds !== []) {
+                OverlayMatch::query()
+                    ->whereIn('id', $eventMatchIds)
+                    ->update([
+                        'victory_game_number' => null,
+                        'state_version' => DB::raw('state_version + 1'),
+                    ]);
+            }
+        });
+
+        return response()->json($studio->buildPayload($event->fresh()));
     }
 
     public function destroy(

@@ -176,6 +176,59 @@ const BAN_SFX_URL = '/sfx/ban.mp3';
 const PICK_SFX_URL = '/sfx/pick.wav';
 const COUNTDOWN_SFX_URL = '/sfx/countdown.wav';
 
+const SCENE_AUDIO_FADE_OUT_MS = 700;
+const SCENE_BGM_FADE_IN_MS = 900;
+const SCENE_SFX_FADE_IN_MS = 300;
+
+function cancelAudioFade(audio) {
+    if (audio.__fadeTimer) {
+        clearInterval(audio.__fadeTimer);
+        audio.__fadeTimer = null;
+    }
+}
+
+function fadeAudio(audio, target, durationMs, onDone) {
+    cancelAudioFade(audio);
+    const from = audio.volume;
+    const startedAt = performance.now();
+    audio.__fadeTimer = setInterval(() => {
+        const progress = Math.min(1, (performance.now() - startedAt) / durationMs);
+        const to = typeof target === 'function' ? target() : target;
+        try {
+            audio.volume = Math.max(0, Math.min(1, from + (to - from) * progress));
+        } catch {
+            // Ignore audio element volume error.
+        }
+        if (progress >= 1) {
+            cancelAudioFade(audio);
+            onDone?.();
+        }
+    }, 40);
+}
+
+function fadeOutAndStopAudio(audio) {
+    fadeAudio(audio, 0, SCENE_AUDIO_FADE_OUT_MS, () => {
+        try {
+            audio.pause();
+            audio.currentTime = 0;
+        } catch {
+            // Ignore cleanup failure.
+        }
+    });
+}
+
+function fadeOutActiveSfx() {
+    if (activeSfxSource) {
+        stopActiveSfx();
+        return;
+    }
+    if (activeSfxAudio) {
+        const audio = activeSfxAudio;
+        activeSfxAudio = null;
+        fadeOutAndStopAudio(audio);
+    }
+}
+
 function stopActiveSfx() {
     if (activeSfxSource) {
         try {
@@ -503,19 +556,15 @@ export function stopLoopingBacksound() {
         activeBgmInterval = null;
     }
     if (activeBgmAudio) {
-        try {
-            activeBgmAudio.pause();
-            activeBgmAudio.currentTime = 0;
-        } catch {
-            // Ignore cleanup failure.
-        }
+        const audio = activeBgmAudio;
         activeBgmAudio = null;
+        fadeOutAndStopAudio(audio);
     }
 }
 
 export function stopSceneBacksound() {
     stopLoopingBacksound();
-    stopActiveSfx();
+    fadeOutActiveSfx();
 }
 
 function playBgmStep(scene, step) {
@@ -643,11 +692,13 @@ export function startSceneBacksound(scene) {
         }
         const preloaded = preloadedSceneAudio.get(slotKey);
         const audio = preloaded && preloaded.src.includes(url) ? preloaded : new window.Audio(url);
+        cancelAudioFade(audio);
         audio.currentTime = 0;
         audio.loop = true;
-        audio.volume = currentBgmVolume;
+        audio.volume = 0;
         activeBgmAudio = audio;
         audio.play().catch(() => startSynthLoop());
+        fadeAudio(audio, () => currentBgmVolume, SCENE_BGM_FADE_IN_MS);
     };
 
     if (cachedManifest) {
@@ -673,7 +724,7 @@ export function startSceneBacksound(scene) {
 }
 
 function playStreamedSceneAudio(slotKey, fallbackPath, fallbackFn, volume = 0.85) {
-    stopActiveSfx();
+    fadeOutActiveSfx();
     const playFromUrl = (url) => {
         if (!url) {
             fallbackFn();
@@ -681,10 +732,12 @@ function playStreamedSceneAudio(slotKey, fallbackPath, fallbackFn, volume = 0.85
         }
         const preloaded = preloadedSceneAudio.get(slotKey);
         const audio = preloaded && preloaded.src.includes(url) ? preloaded : new window.Audio(url);
+        cancelAudioFade(audio);
         audio.currentTime = 0;
-        audio.volume = volume;
+        audio.volume = 0;
         activeSfxAudio = audio;
         audio.play().catch(() => fallbackFn());
+        fadeAudio(audio, volume, SCENE_SFX_FADE_IN_MS);
     };
 
     if (cachedManifest) {

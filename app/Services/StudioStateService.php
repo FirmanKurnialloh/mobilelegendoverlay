@@ -83,7 +83,7 @@ class StudioStateService
         $matches = OverlayMatch::query()
             ->with(['blueTeam:id,name,tag,logo_path', 'redTeam:id,name,tag,logo_path'])
             ->where('tournament_event_id', $activeEvent->id)
-            ->orderByDesc('id')
+            ->orderBy('id')
             ->get()
             ->map(function (OverlayMatch $item) use ($activeEvent): array {
                 $logos = $item->logoUrls();
@@ -106,12 +106,14 @@ class StudioStateService
                     'red_logo_url' => $logos['red'],
                     'blue_series_score' => (int) $item->blue_series_score,
                     'red_series_score' => (int) $item->red_series_score,
+                    'bracket_round' => $item->bracket_round,
                 ];
             })
             ->values()
             ->all();
 
         $eventStats = $this->history->eventStats($activeMatch, null);
+        $eventPlayerStats = $this->history->eventPlayerStats($activeMatch);
 
         $overlayUrls = [
             'master' => route('overlay.master', ['match' => $activeEvent->slug]),
@@ -130,6 +132,7 @@ class StudioStateService
             'match' => $activeMatch->toOverlayPayload(),
             'allEventStats' => $eventStats['heroes'],
             'eventGamesCount' => $eventStats['games'],
+            'eventPlayerStats' => $eventPlayerStats,
             'overlayUrls' => $overlayUrls,
         ];
     }

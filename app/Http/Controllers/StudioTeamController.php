@@ -12,6 +12,7 @@ use App\Models\TournamentEvent;
 use App\Services\StudioStateService;
 use App\Services\TeamExcelImportService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -153,6 +154,13 @@ class StudioTeamController extends Controller
         return response()->json($studio->buildPayload($event));
     }
 
+    public function reset(TournamentEvent $event, StudioStateService $studio): JsonResponse
+    {
+        Team::query()->where('tournament_event_id', $event->id)->delete();
+
+        return response()->json($studio->buildPayload($event->fresh()));
+    }
+
     public function destroy(Team $team, StudioStateService $studio): JsonResponse
     {
         $event = TournamentEvent::query()->findOrFail($team->tournament_event_id);
@@ -204,9 +212,11 @@ class StudioTeamController extends Controller
         ));
     }
 
-    public function importTemplate(TeamExcelImportService $importer): Response
+    public function importTemplate(Request $request, TeamExcelImportService $importer, StudioStateService $studio): Response
     {
-        $binary = $importer->generateTemplateXlsx();
+        $event = $studio->resolveActiveEvent($request);
+        $teams = Team::query()->where('tournament_event_id', $event->id)->orderBy('name')->get();
+        $binary = $importer->generateTemplateXlsx($teams);
 
         return response($binary, 200, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

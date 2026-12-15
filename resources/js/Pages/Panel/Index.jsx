@@ -147,6 +147,39 @@ export default function Index({
             matchVersionRef.current = updatedMatch.state_version;
         }
         setMatch(updatedMatch);
+        setStudio((prev) =>
+            prev && Array.isArray(prev.matches)
+                ? {
+                      ...prev,
+                      matches: prev.matches.map((item) => {
+                          if (Number(item.id) === Number(updatedMatch.id)) {
+                              return {
+                                  ...item,
+                                  blue_series_score: updatedMatch.blue_series_score,
+                                  red_series_score: updatedMatch.red_series_score,
+                                  game_number: updatedMatch.game_number,
+                                  status: updatedMatch.status ?? item.status,
+                              };
+                          }
+                          const synced = Array.isArray(updatedMatch.event_schedule)
+                              ? updatedMatch.event_schedule.find((entry) => Number(entry.id) === Number(item.id))
+                              : null;
+                          // Bracket advancement fills TBD slots of other matches.
+                          return synced && item.bracket_round
+                              ? {
+                                    ...item,
+                                    blue_team_name: synced.blue_team_name,
+                                    red_team_name: synced.red_team_name,
+                                    blue_tag: synced.blue_tag || item.blue_tag,
+                                    red_tag: synced.red_tag || item.red_tag,
+                                    blue_logo_url: synced.blue_logo_url,
+                                    red_logo_url: synced.red_logo_url,
+                                }
+                              : item;
+                      }),
+                  }
+                : prev,
+        );
         setScene(updatedMatch.active_scene || 'draft');
 
         let nextArtworkMap = artworkMap;
@@ -191,6 +224,7 @@ export default function Index({
             teams: payload.teams || [],
             matches: payload.matches || [],
             eventGamesCount: payload.eventGamesCount || 0,
+            eventPlayerStats: payload.eventPlayerStats || [],
         });
         if (payload.allEventStats) {
             setAllEventStats(payload.allEventStats);
@@ -366,6 +400,53 @@ export default function Index({
         }
     };
 
+    const handleImportMatches = async (file) => {
+        if (!activeEvent?.id || !file) {
+            return;
+        }
+        const formData = new FormData();
+        formData.append('file', file);
+        try {
+            const payload = await apiUpload(`/studio/events/${activeEvent.id}/matches/import`, formData);
+            applyStudioPayload(payload);
+            const summary = payload.import_summary || {};
+            const parts = [`${Number(summary.created || 0)} match baru`];
+            if (Number(summary.skipped || 0) > 0) {
+                parts.push(`${Number(summary.skipped)} dilewati`);
+            }
+            const firstError = (summary.errors || [])[0];
+            pushToast(`Import jadwal selesai: ${parts.join(', ')}.${firstError ? ` ${firstError}` : ''}`);
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
+    const handleGenerateBracket = async (body) => {
+        if (!activeEvent?.id) {
+            return;
+        }
+        try {
+            const payload = await apiRequest(`/studio/events/${activeEvent.id}/bracket`, 'POST', body);
+            applyStudioPayload(payload);
+            pushToast(`Bagan dibuat: ${Number(payload.bracket_summary?.created || 0)} match masuk ke jadwal.`);
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
+    const handleClearBracket = async () => {
+        if (!activeEvent?.id) {
+            return;
+        }
+        try {
+            const payload = await apiRequest(`/studio/events/${activeEvent.id}/bracket`, 'DELETE');
+            applyStudioPayload(payload);
+            pushToast('Match bagan dihapus dari jadwal.');
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
     const handleCreateMatch = async (body) => {
         if (!activeEvent?.id) {
             return 'Event aktif tidak ditemukan.';
@@ -407,6 +488,50 @@ export default function Index({
             const payload = await apiRequest(`/studio/matches/${item.slug || item.id}`, 'DELETE');
             applyStudioPayload(payload);
             pushToast(`Match ${item.label} dihapus.`);
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
+    const handleResetMatches = async () => {
+        if (!activeEvent?.id || !window.confirm('Reset jadwal? Semua match pada event ini (termasuk bagan) akan dihapus.')) {
+            return;
+        }
+        try {
+            const payload = await apiRequest(`/studio/events/${activeEvent.id}/matches`, 'DELETE');
+            applyStudioPayload(payload);
+            pushToast('Jadwal match direset.');
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
+    const handleResetTeams = async () => {
+        if (!activeEvent?.id || !window.confirm('Reset daftar tim? Semua tim pada event ini akan dihapus.')) {
+            return;
+        }
+        try {
+            const payload = await apiRequest(`/studio/events/${activeEvent.id}/teams`, 'DELETE');
+            applyStudioPayload(payload);
+            pushToast('Daftar tim direset.');
+        } catch (err) {
+            pushToast(err.message, 'error');
+        }
+    };
+
+    const handleResetStats = async () => {
+        if (
+            !activeEvent?.id ||
+            !window.confirm(
+                'Reset semua statistik event? Seluruh statistik pemain, hero, dan riwayat game pada event ini akan dihapus (tim & jadwal match tetap aman).',
+            )
+        ) {
+            return;
+        }
+        try {
+            const payload = await apiRequest(`/studio/events/${activeEvent.id}/stats`, 'DELETE');
+            applyStudioPayload(payload);
+            pushToast('Statistik event berhasil direset.');
         } catch (err) {
             pushToast(err.message, 'error');
         }
@@ -619,17 +744,38 @@ export default function Index({
         }
     };
 
-    const handleSaveMlbbMatchResult = async (gameNumber, matchId) => {
+    const handleSaveMlbbMatchResult = async (gameNumber, matchId, postMatchData = null) => {
         if (!ensureScheduledMatch()) {
             return false;
         }
         try {
-            const data = await apiRequest(`/matches/${match.slug}/games/mlbb-result`, 'POST', {
-                game_number: gameNumber,
-                match_id: matchId,
-            });
+            const body = postMatchData
+                ? {
+                      game_number: gameNumber,
+                      post_match_data: postMatchData,
+                  }
+                : {
+                      game_number: gameNumber,
+                      match_id: matchId,
+                  };
+            const data = await apiRequest(`/matches/${match.slug}/games/mlbb-result`, 'POST', body);
             applyMatchUpdate(data.match);
-            pushToast(`Hasil MLBB Game ${gameNumber} (${data.mlbb_match_id}) berhasil diambil & disimpan.`);
+            if (data.allEventStats) {
+                setAllEventStats(data.allEventStats);
+            }
+            setStudio((prev) => ({
+                ...(prev || {}),
+                eventGamesCount: data.eventGamesCount ?? prev?.eventGamesCount ?? 0,
+                eventPlayerStats: Array.isArray(data.eventPlayerStats)
+                    ? data.eventPlayerStats
+                    : prev?.eventPlayerStats || [],
+                teams: Array.isArray(data.teams) ? data.teams : prev?.teams || [],
+            }));
+            pushToast(
+                postMatchData
+                    ? `Statistik Game ${gameNumber} masuk ke Statistik Event & nama pemain diperbarui.`
+                    : `Hasil MLBB Game ${gameNumber} (${data.mlbb_match_id}) tersimpan ke Statistik Event & nama pemain diperbarui.`,
+            );
             return true;
         } catch (err) {
             pushToast(err.message, 'error');
@@ -751,14 +897,20 @@ export default function Index({
                         onEditTeam={(team) => setTeamModalState({ open: true, item: team })}
                         onDeleteTeam={handleDeleteTeam}
                         onImportTeams={handleImportTeams}
+                        onResetTeams={handleResetTeams}
                     />
                 )}
 
                 {currentView === 'matches' && (
                     <MatchesSection
                         matches={studio?.matches || []}
+                        teams={studio?.teams || []}
                         activeMatchId={match.id}
+                        onGenerateBracket={handleGenerateBracket}
+                        onClearBracket={handleClearBracket}
+                        onResetMatches={handleResetMatches}
                         onNewMatch={openMatchModalWithGuard}
+                        onImportMatches={handleImportMatches}
                         onActivateMatch={handleActivateMatch}
                         onDeleteMatch={handleDeleteMatch}
                     />
@@ -769,7 +921,9 @@ export default function Index({
                         activeEvent={activeEvent}
                         heroes={heroes}
                         eventStats={{ ...(allEventStats || {}), ...(match.event_stats || {}) }}
-                        eventGamesCount={match.event_games_count ?? studio?.eventGamesCount ?? 0}
+                        playerStats={studio?.eventPlayerStats || []}
+                        eventGamesCount={studio?.eventGamesCount ?? match.event_games_count ?? 0}
+                        onResetStats={handleResetStats}
                     />
                 )}
 

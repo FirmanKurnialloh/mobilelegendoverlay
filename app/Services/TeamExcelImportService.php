@@ -22,18 +22,7 @@ class TeamExcelImportService
      */
     public function import(UploadedFile $file, TournamentEvent $event): array
     {
-        $extension = strtolower((string) $file->getClientOriginalExtension());
-        $path = $file->getRealPath();
-
-        if (! is_string($path) || $path === '') {
-            throw new InvalidArgumentException('File upload tidak valid.');
-        }
-
-        $rows = match ($extension) {
-            'xlsx' => $this->parseXlsx($path),
-            'csv', 'txt' => $this->parseCsv($path),
-            default => throw new InvalidArgumentException('Format file harus .xlsx atau .csv.'),
-        };
+        $rows = $this->readRows($file);
 
         if (count($rows) < 2) {
             throw new InvalidArgumentException('File kosong atau hanya berisi header tanpa baris data tim.');
@@ -120,16 +109,62 @@ class TeamExcelImportService
     }
 
     /**
-     * Generate a minimal valid .xlsx template binary string.
+     * Read all rows (including the header) from an uploaded .xlsx or .csv file.
+     *
+     * @return list<list<string>>
      */
-    public function generateTemplateXlsx(): string
+    public function readRows(UploadedFile $file): array
     {
-        $rows = [
-            ['name', 'tag', 'coach_name', 'player_1', 'player_2', 'player_3', 'player_4', 'player_5'],
-            ['ONIC Esports', 'ONIC', 'Coach Yeb', 'Lutpiii', 'Kairi', 'Sanz', 'CW', 'Kiboy'],
-            ['EVOS Glory', 'EVOS', 'Age', 'Fluffy', 'Anavel', 'Clover', 'Branz', 'DreamS'],
-        ];
+        $extension = strtolower((string) $file->getClientOriginalExtension());
+        $path = $file->getRealPath();
 
+        if (! is_string($path) || $path === '') {
+            throw new InvalidArgumentException('File upload tidak valid.');
+        }
+
+        return match ($extension) {
+            'xlsx' => $this->parseXlsx($path),
+            'csv', 'txt' => $this->parseCsv($path),
+            default => throw new InvalidArgumentException('Format file harus .xlsx atau .csv.'),
+        };
+    }
+
+    /**
+     * Build a minimal single-sheet .xlsx binary string from rows.
+     *
+     * @param  list<list<string>>  $rows
+     */
+    public function buildXlsx(array $rows): string
+    {
+        return $this->renderXlsx($rows);
+    }
+
+    /**
+     * Generate an .xlsx template; when the event already has teams, they are exported as the rows.
+     *
+     * @param  iterable<Team>  $teams
+     */
+    public function generateTemplateXlsx(iterable $teams = []): string
+    {
+        $rows = [['name', 'tag', 'coach_name', 'player_1', 'player_2', 'player_3', 'player_4', 'player_5']];
+
+        foreach ($teams as $team) {
+            $rows[] = [$team->name, $team->tag, $team->coach_name, ...array_slice(array_pad($team->normalizedPlayers(), 5, ''), 0, 5)];
+        }
+
+        if (count($rows) === 1) {
+            $rows[] = ['ONIC Esports', 'ONIC', 'Coach Yeb', 'Lutpiii', 'Kairi', 'Sanz', 'CW', 'Kiboy'];
+            $rows[] = ['EVOS Glory', 'EVOS', 'Age', 'Fluffy', 'Anavel', 'Clover', 'Branz', 'DreamS'];
+        }
+
+        return $this->renderXlsx($rows);
+    }
+
+    /**
+     * @param  list<list<string>>  $rows
+     */
+    private function renderXlsx(array $rows): string
+    {
         $tmpFile = tempnam(sys_get_temp_dir(), 'mlbb_tpl_');
         if ($tmpFile === false) {
             throw new RuntimeException('Gagal membuat file temporary template.');

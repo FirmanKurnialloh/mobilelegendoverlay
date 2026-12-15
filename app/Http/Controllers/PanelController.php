@@ -19,7 +19,7 @@ class PanelController extends Controller
     ): Response {
         $studio ??= app(StudioStateService::class);
         $activeEvent = $studio->resolveActiveEvent($request, $match);
-        $activeMatch = $match ?? $activeEvent->resolveActiveMatch();
+        $activeMatch = $match ?? $activeEvent->findActiveMatch() ?? $activeEvent->makePlaceholderMatch();
 
         $studioPayload = $studio->buildPayload($activeEvent, $activeMatch);
 
@@ -43,6 +43,7 @@ class PanelController extends Controller
                 'teams' => $studioPayload['teams'],
                 'matches' => $studioPayload['matches'],
                 'eventGamesCount' => $studioPayload['eventGamesCount'],
+                'eventPlayerStats' => $studioPayload['eventPlayerStats'],
             ],
         ]);
     }

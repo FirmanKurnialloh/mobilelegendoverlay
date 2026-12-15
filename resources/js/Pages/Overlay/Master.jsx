@@ -279,7 +279,7 @@ export default function Master({
                         voiceMap={voiceMap}
                         backdrop={backdrop}
                         transparent={isTransparent}
-                        allowedScenes={['standby', 'draft', 'analysis', 'ingame', 'victory']}
+                        allowedScenes={['standby', 'bracket', 'draft', 'analysis', 'ingame', 'victory']}
                         enableSfx={!isMuted}
                         allowCapture={isExtendMode || !isTransparent}
                     />

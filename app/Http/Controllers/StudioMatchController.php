@@ -2,15 +2,21 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\GenerateBracketRequest;
+use App\Http\Requests\ImportMatchesRequest;
 use App\Http\Requests\StoreStudioMatchRequest;
 use App\Models\OverlayMatch;
 use App\Models\Team;
 use App\Models\TournamentEvent;
+use App\Services\BracketGeneratorService;
+use App\Services\MatchScheduleImportService;
 use App\Services\StudioStateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class StudioMatchController extends Controller
 {
@@ -88,6 +94,88 @@ class StudioMatchController extends Controller
         }
 
         return response()->json($studio->buildPayload($event->fresh(), $match), 201);
+    }
+
+    public function import(
+        ImportMatchesRequest $request,
+        TournamentEvent $event,
+        MatchScheduleImportService $importer,
+        StudioStateService $studio,
+    ): JsonResponse {
+        try {
+            $summary = $importer->import($request->file('file'), $event);
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json(array_merge(
+            $studio->buildPayload($event->fresh()),
+            ['import_summary' => $summary],
+        ));
+    }
+
+    public function generateBracket(
+        GenerateBracketRequest $request,
+        TournamentEvent $event,
+        BracketGeneratorService $generator,
+        StudioStateService $studio,
+    ): JsonResponse {
+        $validated = $request->validated();
+
+        $teams = Team::query()
+            ->where('tournament_event_id', $event->id)
+            ->whereIn('id', $validated['team_ids'])
+            ->get()
+            ->sortBy(fn (Team $team): int => (int) array_search($team->id, $validated['team_ids'], true))
+            ->values();
+
+        if ($teams->count() < 2) {
+            return response()->json(['message' => 'Pilih minimal 2 tim dari event ini.'], 422);
+        }
+
+        if ($validated['seeding'] === 'random') {
+            $teams = $teams->shuffle()->values();
+        }
+
+        $created = $generator->generate($event, $teams, array_values($validated['round_formats']));
+
+        return response()->json(array_merge(
+            $studio->buildPayload($event->fresh()),
+            ['bracket_summary' => ['created' => $created]],
+        ));
+    }
+
+    public function clearBracket(
+        TournamentEvent $event,
+        BracketGeneratorService $generator,
+        StudioStateService $studio,
+    ): JsonResponse {
+        $generator->clear($event);
+
+        return response()->json($studio->buildPayload($event->fresh()));
+    }
+
+    public function reset(TournamentEvent $event, StudioStateService $studio): JsonResponse
+    {
+        DB::transaction(function () use ($event): void {
+            $event->active_match_id = null;
+            $event->save();
+            OverlayMatch::query()->where('tournament_event_id', $event->id)->delete();
+        });
+
+        return response()->json($studio->buildPayload($event->fresh()));
+    }
+
+    public function importTemplate(Request $request, MatchScheduleImportService $importer, StudioStateService $studio): Response
+    {
+        $event = $studio->resolveActiveEvent($request);
+        $matches = OverlayMatch::query()->where('tournament_event_id', $event->id)->orderBy('id')->get();
+
+        return response($importer->generateTemplateXlsx($matches), 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="template-import-jadwal-match.xlsx"',
+            'Cache-Control' => 'no-store, no-cache',
+        ]);
     }
 
     public function activate(

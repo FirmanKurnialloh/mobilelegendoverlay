@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ANALYSIS_METRICS,
     BATTLE_SPELLS,
@@ -7,6 +7,7 @@ import {
     openExtendScreenOverlay,
 } from '../../lib/overlayHelpers';
 import BattleSpellIcon from '../BattleSpellIcon';
+import BracketOverlayCanvas from '../BracketOverlayCanvas';
 import DraftAnalysisOverlayCanvas from '../DraftAnalysisOverlayCanvas';
 import DraftOverlayCanvas from '../DraftOverlayCanvas';
 import HeroAvatar from '../HeroAvatar';
@@ -23,8 +24,10 @@ import {
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/Card';
+import { scanMlbbScreenshot } from '../../lib/matchIdOcr';
 import { Input, Label, Select } from '../ui/Input';
 import { TabsList, TabsTrigger } from '../ui/Tabs';
+import ScreenshotStatsModal from './ScreenshotStatsModal';
 
 export default function LiveConsoleSection({
     match,
@@ -78,9 +81,45 @@ export default function LiveConsoleSection({
         return init;
     });
     const [fetchingMatchGame, setFetchingMatchGame] = useState(null);
+    const [scanningGame, setScanningGame] = useState(null);
+    const [scanProgress, setScanProgress] = useState('');
+    const [screenshotError, setScreenshotError] = useState('');
+    const [savingScreenshotStats, setSavingScreenshotStats] = useState(false);
+    const [screenshotModal, setScreenshotModal] = useState({
+        open: false,
+        gameNumber: 1,
+        initialData: null,
+        previewUrl: null,
+        detectedKdaCount: null,
+    });
+    const screenshotInputRef = useRef(null);
+    const screenshotTargetGameRef = useRef(Number(match.game_number || 1));
     const [captureDevices, setCaptureDevices] = useState([]);
     const [captureAudioDevices, setCaptureAudioDevices] = useState([]);
     const [captureSettings, setCaptureSettings] = useState(() => readCaptureSettings());
+
+    const closeScreenshotModal = () => {
+        setScreenshotModal((prev) => {
+            if (prev.previewUrl) {
+                URL.revokeObjectURL(prev.previewUrl);
+            }
+            return {
+                open: false,
+                gameNumber: prev.gameNumber,
+                initialData: null,
+                previewUrl: null,
+                detectedKdaCount: null,
+            };
+        });
+    };
+
+    useEffect(() => {
+        return () => {
+            if (screenshotModal.previewUrl) {
+                URL.revokeObjectURL(screenshotModal.previewUrl);
+            }
+        };
+    }, [screenshotModal.previewUrl]);
 
     const handleRefreshCaptureDevices = async () => {
         const { videoDevices, audioDevices } = await listAllCaptureDevices();
@@ -106,6 +145,121 @@ export default function LiveConsoleSection({
         return Math.max(byFormat, Number(match.game_number || 1), maxSaved);
     }, [match.series_format, match.game_number, match.series_games]);
 
+    const getGameRosterContext = (gameNumber) => {
+        const saved = seriesGamesMap.get(Number(gameNumber));
+        const hasSavedBluePicks = Array.isArray(saved?.blue_picks) && saved.blue_picks.some(Boolean);
+        const hasSavedRedPicks = Array.isArray(saved?.red_picks) && saved.red_picks.some(Boolean);
+
+        return {
+            bluePlayers:
+                Array.isArray(saved?.blue_players) && saved.blue_players.length > 0
+                    ? saved.blue_players
+                    : match.blue_players || [],
+            redPlayers:
+                Array.isArray(saved?.red_players) && saved.red_players.length > 0
+                    ? saved.red_players
+                    : match.red_players || [],
+            bluePicks: hasSavedBluePicks ? saved.blue_picks : match.draft_state?.blue_picks || [],
+            redPicks: hasSavedRedPicks ? saved.red_picks : match.draft_state?.red_picks || [],
+        };
+    };
+
+    const openStatsModalForGame = (gameNumber, initialData = null, previewUrl = null, detectedKdaCount = null) => {
+        setScreenshotModal((prev) => {
+            if (prev.previewUrl && prev.previewUrl !== previewUrl) {
+                URL.revokeObjectURL(prev.previewUrl);
+            }
+            return {
+                open: true,
+                gameNumber: Number(gameNumber),
+                initialData,
+                previewUrl,
+                detectedKdaCount,
+            };
+        });
+    };
+
+    const scanScreenshotFile = async (file, gameNumber) => {
+        if (!file || !onSaveMlbbMatchResult) {
+            return;
+        }
+        const targetGame = Number(gameNumber);
+        setScanningGame(targetGame);
+        setScanProgress('Memulai OCR screenshot...');
+        setScreenshotError('');
+
+        let previewUrl = null;
+        try {
+            previewUrl = URL.createObjectURL(file);
+            const rosterContext = getGameRosterContext(targetGame);
+            const result = await scanMlbbScreenshot(file, rosterContext, setScanProgress);
+
+            if (result.mode === 'match_id' && result.matchId) {
+                URL.revokeObjectURL(previewUrl);
+                previewUrl = null;
+                setMatchIdInputs((prev) => ({ ...prev, [targetGame]: result.matchId }));
+                setFetchingMatchGame(targetGame);
+                try {
+                    await onSaveMlbbMatchResult(targetGame, result.matchId);
+                } finally {
+                    setFetchingMatchGame(null);
+                }
+                return;
+            }
+
+            if (result.postMatchData) {
+                openStatsModalForGame(targetGame, result.postMatchData, previewUrl, result.detectedKdaCount ?? 0);
+                previewUrl = null;
+                return;
+            }
+
+            setScreenshotError('Statistik maupun Match ID tidak terbaca dari screenshot. Coba gambar yang lebih jelas.');
+        } catch {
+            setScreenshotError('Gagal membaca screenshot. Coba lagi atau gunakan tombol Input / Edit Statistik.');
+        } finally {
+            if (previewUrl) {
+                URL.revokeObjectURL(previewUrl);
+            }
+            setScanningGame(null);
+            setScanProgress('');
+        }
+    };
+
+    const triggerScreenshotPicker = (gameNumber) => {
+        screenshotTargetGameRef.current = Number(gameNumber);
+        screenshotInputRef.current?.click();
+    };
+
+    const handleScreenshotUpload = (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        scanScreenshotFile(file, screenshotTargetGameRef.current);
+    };
+
+    const handleScreenshotPaste = (event, gameNumber) => {
+        const imageItem = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith('image/'));
+        const file = imageItem?.getAsFile();
+        if (file) {
+            event.preventDefault();
+            scanScreenshotFile(file, gameNumber);
+        }
+    };
+
+    const handleSaveScreenshotStats = async (gameNumber, postMatchData) => {
+        if (!onSaveMlbbMatchResult) {
+            return;
+        }
+        setSavingScreenshotStats(true);
+        try {
+            const ok = await onSaveMlbbMatchResult(gameNumber, null, postMatchData);
+            if (ok) {
+                closeScreenshotModal();
+            }
+        } finally {
+            setSavingScreenshotStats(false);
+        }
+    };
+
     const handleFetchMatchResult = async (gameNumber) => {
         const raw = (matchIdInputs[gameNumber] ?? seriesGamesMap.get(gameNumber)?.mlbb_match_id ?? '').trim();
         if (!raw || !onSaveMlbbMatchResult) {
@@ -121,6 +275,36 @@ export default function LiveConsoleSection({
 
     const draft = match.draft_state || {};
     const bgmVolumePct = Math.round(Number(draft.bgm_volume ?? 0.25) * 100);
+    const standbyView = draft.standby_view || 'loop';
+    const standbyLoopSeconds = Math.max(3, Math.min(120, Number(draft.standby_loop_seconds ?? 10)));
+    const hasBracket = Array.isArray(match.bracket?.rounds) && match.bracket.rounds.length > 0;
+    const [loopSecondsInput, setLoopSecondsInput] = useState(() => String(standbyLoopSeconds));
+
+    useEffect(() => {
+        setLoopSecondsInput(String(standbyLoopSeconds));
+    }, [standbyLoopSeconds, match.id]);
+
+    const handleStandbyViewChange = async (nextView, nextSeconds = standbyLoopSeconds, note = '') => {
+        const clampedSeconds = Math.max(3, Math.min(120, Math.round(Number(nextSeconds) || 10)));
+        setLoopSecondsInput(String(clampedSeconds));
+        await onDraftAction(
+            {
+                action: 'set_standby_view',
+                standby_view: nextView,
+                standby_loop_seconds: clampedSeconds,
+            },
+            note,
+        );
+        if (scene === 'bracket') {
+            handleSceneSwitch('standby');
+        }
+    };
+
+    const handleApplyLoopSeconds = () => {
+        const parsed = Number(loopSecondsInput);
+        const clamped = Number.isFinite(parsed) ? Math.max(3, Math.min(120, Math.round(parsed))) : standbyLoopSeconds;
+        handleStandbyViewChange('loop', clamped, `Durasi looping Standby diatur ke ${clamped} detik.`);
+    };
     const ingame = match.ingame_state || {};
     const activeStep = Math.max(0, Math.min(draftSequence.length - 1, Number(draft.active_step ?? 0)));
     const isDraftLocked = Boolean(draft.draft_locked);
@@ -340,7 +524,9 @@ export default function LiveConsoleSection({
                                 Preview Live OBS (
                                 {scene === 'standby'
                                     ? 'Jadwal / Standby'
-                                    : scene === 'draft'
+                                    : scene === 'bracket'
+                                      ? 'Bagan Turnamen'
+                                      : scene === 'draft'
                                       ? 'Draft Pick'
                                       : scene === 'analysis'
                                         ? 'Draft Analysis'
@@ -367,6 +553,9 @@ export default function LiveConsoleSection({
                         <div className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-black/40">
                             {scene === 'standby' && (
                                 <StandbyOverlayCanvas match={match} backdrop={backdrop} />
+                            )}
+                            {scene === 'bracket' && (
+                                <BracketOverlayCanvas match={match} backdrop={backdrop} />
                             )}
                             {scene === 'draft' && (
                                 <DraftOverlayCanvas
@@ -415,7 +604,7 @@ export default function LiveConsoleSection({
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <TabsList label="Scene OBS Overlay">
                     <TabsTrigger
-                        active={scene === 'standby'}
+                        active={scene === 'standby' || scene === 'bracket'}
                         onClick={() => handleSceneSwitch('standby', 'OBS beralih ke scene Jadwal / Standby.')}
                     >
                         Jadwal / Standby
@@ -450,15 +639,16 @@ export default function LiveConsoleSection({
                 </span>
             </div>
 
-            {/* SCENE 0: STANDBY / SCHEDULE */}
-            {scene === 'standby' && (
+            {/* SCENE 0: STANDBY / SCHEDULE + BRACKET */}
+            {(scene === 'standby' || scene === 'bracket') && (
                 <Card>
                     <CardHeader>
                         <div>
                             <CardTitle>Scene Jadwal &amp; Standby Aktif di OBS</CardTitle>
                             <CardDescription>
-                                Menampilkan logo event, pertandingan yang sedang berlangsung ({match.blue_team_name} vs{' '}
-                                {match.red_team_name}), serta daftar jadwal &amp; hasil sementara event.
+                                Panel kiri menampilkan Bagan Turnamen dan/atau Pertandingan Akan Datang (
+                                {match.blue_team_name} vs {match.red_team_name}), sedangkan panel kanan menampilkan
+                                daftar jadwal &amp; hasil sementara event.
                             </CardDescription>
                         </div>
                         <Button
@@ -471,6 +661,106 @@ export default function LiveConsoleSection({
                             Mulai Draft Pick →
                         </Button>
                     </CardHeader>
+                    <CardContent className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="mr-1 text-xs font-semibold text-[var(--text-muted)]">
+                                    Panel Kiri Standby:
+                                </span>
+                                <Button
+                                    size="sm"
+                                    variant={standbyView === 'loop' ? 'primary' : 'default'}
+                                    onClick={() =>
+                                        handleStandbyViewChange(
+                                            'loop',
+                                            standbyLoopSeconds,
+                                            `Standby diatur looping Bagan & Pertandingan setiap ${standbyLoopSeconds} detik.`,
+                                        )
+                                    }
+                                >
+                                    Loop Keduanya
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant={standbyView === 'bracket' ? 'primary' : 'default'}
+                                    onClick={() =>
+                                        handleStandbyViewChange(
+                                            'bracket',
+                                            standbyLoopSeconds,
+                                            'Panel kiri Standby menampilkan Bagan Turnamen.',
+                                        )
+                                    }
+                                >
+                                    Bagan Turnamen
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant={standbyView === 'match' ? 'primary' : 'default'}
+                                    onClick={() =>
+                                        handleStandbyViewChange(
+                                            'match',
+                                            standbyLoopSeconds,
+                                            'Panel kiri Standby menampilkan Pertandingan Akan Datang.',
+                                        )
+                                    }
+                                >
+                                    Pertandingan
+                                </Button>
+                            </div>
+
+                            {standbyView === 'loop' && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-[var(--text-muted)]">
+                                        Interval Loop:
+                                    </span>
+                                    {[5, 10, 15, 20, 30].map((sec) => (
+                                        <Button
+                                            key={`loop-preset-${sec}`}
+                                            size="sm"
+                                            variant={standbyLoopSeconds === sec ? 'primary' : 'default'}
+                                            onClick={() =>
+                                                handleStandbyViewChange(
+                                                    'loop',
+                                                    sec,
+                                                    `Durasi looping Standby diatur ke ${sec} detik.`,
+                                                )
+                                            }
+                                        >
+                                            {sec}d
+                                        </Button>
+                                    ))}
+                                    <div className="flex items-center gap-1">
+                                        <Input
+                                            type="number"
+                                            min={3}
+                                            max={120}
+                                            value={loopSecondsInput}
+                                            onChange={(e) => setLoopSecondsInput(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    handleApplyLoopSeconds();
+                                                }
+                                            }}
+                                            aria-label="Durasi Loop Standby (detik)"
+                                            className="h-8 w-16 px-2 text-center text-xs tabular"
+                                        />
+                                        <span className="text-xs text-[var(--text-muted)]">detik</span>
+                                        <Button size="sm" onClick={handleApplyLoopSeconds}>
+                                            Terapkan
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {!hasBracket && (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                Belum ada bagan turnamen pada event ini. Buat bagan atau import jadwal di tab Jadwal
+                                Match agar mode Bagan Turnamen dan Loop Keduanya menampilkan bagan.
+                            </p>
+                        )}
+                    </CardContent>
                 </Card>
             )}
 
@@ -1280,13 +1570,17 @@ export default function LiveConsoleSection({
                     <Card>
                         <CardHeader>
                             <div>
-                                <CardTitle>Input Match ID MLBB (Game {match.game_number})</CardTitle>
+                                <CardTitle>Hasil &amp; Statistik MLBB (Game {match.game_number})</CardTitle>
                                 <CardDescription>
-                                    Tempel Match ID (contoh: 6b1c08e8292f5c4430fe5749) atau URL getMatchUrl dari Custom End Game MLBB.
+                                    Upload atau paste (Ctrl+V) screenshot skor akhir MLBB untuk mengambil statistik game
+                                    otomatis, atau masukkan Match ID / URL getMatchUrl.
                                 </CardDescription>
                             </div>
                         </CardHeader>
-                        <CardContent className="flex flex-wrap items-center gap-2">
+                        <CardContent
+                            className="flex flex-wrap items-center gap-2"
+                            onPaste={(e) => handleScreenshotPaste(e, Number(match.game_number))}
+                        >
                             <Input
                                 value={
                                     matchIdInputs[match.game_number] ??
@@ -1299,7 +1593,7 @@ export default function LiveConsoleSection({
                                         [match.game_number]: e.target.value,
                                     }))
                                 }
-                                placeholder="Contoh: 6b1c08e8292f5c4430fe5749 atau URL getMatchUrl..."
+                                placeholder="Match ID (cth: 6b1c08e8292f5c4430fe5749) atau paste screenshot (Ctrl+V)..."
                                 className="min-w-[260px] flex-1 font-mono text-xs"
                             />
                             <Button
@@ -1310,8 +1604,32 @@ export default function LiveConsoleSection({
                             >
                                 {fetchingMatchGame === Number(match.game_number)
                                     ? 'Mengambil...'
-                                    : `Simpan Hasil Game ${match.game_number}`}
+                                    : `Ambil via Match ID`}
                             </Button>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={scanningGame !== null}
+                                onClick={() => triggerScreenshotPicker(Number(match.game_number))}
+                            >
+                                {scanningGame === Number(match.game_number)
+                                    ? scanProgress || 'Membaca screenshot...'
+                                    : 'Upload / Paste Screenshot (Ctrl+V)'}
+                            </Button>
+                            <Button
+                                size="sm"
+                                onClick={() =>
+                                    openStatsModalForGame(
+                                        Number(match.game_number),
+                                        seriesGamesMap.get(Number(match.game_number))?.post_match_data || null,
+                                    )
+                                }
+                            >
+                                Input / Edit Statistik
+                            </Button>
+                            {screenshotError && (
+                                <p className="m-0 w-full text-xs text-[var(--red)]">{screenshotError}</p>
+                            )}
                         </CardContent>
                     </Card>
 
@@ -1475,7 +1793,8 @@ export default function LiveConsoleSection({
                             <div>
                                 <CardTitle>Hasil Post-Match MLBB per Game (1, 2, 3...)</CardTitle>
                                 <CardDescription>
-                                    Masukkan Match ID MLBB tiap game, lalu pilih game mana yang ingin ditampilkan di overlay OBS.
+                                    Upload/paste (Ctrl+V) screenshot akhir game atau masukkan Match ID MLBB tiap game,
+                                    lalu pilih game yang ingin ditampilkan di overlay OBS.
                                 </CardDescription>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1528,6 +1847,7 @@ export default function LiveConsoleSection({
                                 return (
                                     <div
                                         key={`mlbb-game-row-${gNum}`}
+                                        onPaste={(e) => handleScreenshotPaste(e, gNum)}
                                         className={`flex flex-wrap items-center gap-2.5 rounded-md border p-2.5 ${
                                             isActive
                                                 ? 'border-[var(--gold)] bg-[var(--surface-2)]'
@@ -1558,8 +1878,8 @@ export default function LiveConsoleSection({
                                                     [gNum]: e.target.value,
                                                 }))
                                             }
-                                            placeholder={`Match ID Game ${gNum} (cth: 6b1c08e8292f5c4430fe5749)`}
-                                            className="min-w-[240px] flex-1 font-mono text-xs"
+                                            placeholder={`Match ID Game ${gNum} atau paste screenshot (Ctrl+V)...`}
+                                            className="min-w-[220px] flex-1 font-mono text-xs"
                                         />
 
                                         <Button
@@ -1568,7 +1888,24 @@ export default function LiveConsoleSection({
                                             disabled={fetchingMatchGame === gNum || !String(inputValue).trim()}
                                             onClick={() => handleFetchMatchResult(gNum)}
                                         >
-                                            {fetchingMatchGame === gNum ? 'Mengambil...' : 'Ambil Hasil'}
+                                            {fetchingMatchGame === gNum ? 'Mengambil...' : 'Ambil ID'}
+                                        </Button>
+
+                                        <Button
+                                            size="sm"
+                                            disabled={scanningGame !== null}
+                                            onClick={() => triggerScreenshotPicker(gNum)}
+                                        >
+                                            {scanningGame === gNum
+                                                ? scanProgress || 'Membaca...'
+                                                : 'Upload Screenshot'}
+                                        </Button>
+
+                                        <Button
+                                            size="sm"
+                                            onClick={() => openStatsModalForGame(gNum, postData || null)}
+                                        >
+                                            {postData ? 'Edit Statistik' : 'Input Manual'}
                                         </Button>
 
                                         {postData && (
@@ -1588,10 +1925,43 @@ export default function LiveConsoleSection({
                                     </div>
                                 );
                             })}
+                            {screenshotError && (
+                                <p className="m-0 text-xs text-[var(--red)]">{screenshotError}</p>
+                            )}
                         </CardContent>
                     </Card>
                 </div>
             )}
+
+            <input
+                ref={screenshotInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleScreenshotUpload}
+            />
+
+            <ScreenshotStatsModal
+                open={screenshotModal.open}
+                onClose={closeScreenshotModal}
+                gameNumber={screenshotModal.gameNumber}
+                blueTeamName={seriesGamesMap.get(screenshotModal.gameNumber)?.blue_team_name || match.blue_team_name}
+                redTeamName={seriesGamesMap.get(screenshotModal.gameNumber)?.red_team_name || match.red_team_name}
+                blueDefaults={{
+                    players: getGameRosterContext(screenshotModal.gameNumber).bluePlayers,
+                    picks: getGameRosterContext(screenshotModal.gameNumber).bluePicks,
+                }}
+                redDefaults={{
+                    players: getGameRosterContext(screenshotModal.gameNumber).redPlayers,
+                    picks: getGameRosterContext(screenshotModal.gameNumber).redPicks,
+                }}
+                heroes={heroes}
+                initialData={screenshotModal.initialData}
+                previewUrl={screenshotModal.previewUrl}
+                detectedKdaCount={screenshotModal.detectedKdaCount}
+                submitting={savingScreenshotStats}
+                onSave={handleSaveScreenshotStats}
+            />
         </div>
     );
 }

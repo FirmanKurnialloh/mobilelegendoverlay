@@ -7,7 +7,7 @@ import { Input } from '../ui/Input';
 
 const LANE_SLOTS = ['EXP Lane', 'Jungler', 'Mid Lane', 'Gold Lane', 'Roamer'];
 
-export default function TeamsSection({ teams, onAddTeam, onEditTeam, onDeleteTeam, onImportTeams }) {
+export default function TeamsSection({ teams, onAddTeam, onEditTeam, onDeleteTeam, onImportTeams, onResetTeams }) {
     const [search, setSearch] = useState('');
     const [importing, setImporting] = useState(false);
     const fileInputRef = useRef(null);
@@ -75,6 +75,9 @@ export default function TeamsSection({ teams, onAddTeam, onEditTeam, onDeleteTea
                         onClick={() => fileInputRef.current?.click()}
                     >
                         {importing ? 'Mengimpor...' : 'Import Excel / CSV'}
+                    </Button>
+                    <Button variant="danger" disabled={(teams || []).length === 0} onClick={() => onResetTeams?.()}>
+                        Reset Tim
                     </Button>
                     <Button variant="primary" onClick={onAddTeam}>
                         + Tambah Tim

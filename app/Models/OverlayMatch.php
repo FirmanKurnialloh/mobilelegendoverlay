@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\BracketGeneratorService;
 use App\Services\MatchHistoryService;
+use App\Services\TournamentBracketService;
 use Database\Factories\OverlayMatchFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -27,6 +29,8 @@ class OverlayMatch extends Model
         'series_key',
         'tournament_name',
         'label',
+        'bracket_round',
+        'bracket_position',
         'event_logo_path',
         'sponsor_logo_path',
         'series_format',
@@ -51,6 +55,15 @@ class OverlayMatch extends Model
         'state_version',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(function (self $match): void {
+            if ($match->bracket_round !== null && ($match->wasChanged(['blue_series_score', 'red_series_score', 'series_format']) || $match->wasRecentlyCreated) && $match->isSeriesFinished()) {
+                app(BracketGeneratorService::class)->advanceWinner($match);
+            }
+        });
+    }
+
     /**
      * Use slug for route model binding.
      */
@@ -68,6 +81,8 @@ class OverlayMatch extends Model
     {
         return [
             'game_number' => 'integer',
+            'bracket_round' => 'integer',
+            'bracket_position' => 'integer',
             'victory_game_number' => 'integer',
             'blue_series_score' => 'integer',
             'red_series_score' => 'integer',
@@ -109,6 +124,8 @@ class OverlayMatch extends Model
      *     draft_locked?: bool,
      *     stage_mode?: string,
      *     draft_layout?: string,
+     *     standby_view?: string,
+     *     standby_loop_seconds?: int,
      *     history: list<array<string, mixed>>
      * }
      */
@@ -124,6 +141,8 @@ class OverlayMatch extends Model
             'draft_locked' => false,
             'stage_mode' => 'spotlight',
             'draft_layout' => 'classic',
+            'standby_view' => 'loop',
+            'standby_loop_seconds' => 10,
             'active_step' => 0,
             'auto_advance' => true,
             'timer_seconds' => 30,
@@ -364,7 +383,9 @@ class OverlayMatch extends Model
     {
         $clean = trim((string) $roomSlug);
         if ($clean === '') {
-            return TournamentEvent::firstOrCreateDefault()->resolveActiveMatch();
+            $event = TournamentEvent::firstOrCreateDefault();
+
+            return $event->findActiveMatch() ?? $event->makePlaceholderMatch();
         }
 
         $match = static::query()->where('slug', $clean)->first();
@@ -374,7 +395,7 @@ class OverlayMatch extends Model
 
         $event = TournamentEvent::query()->where('slug', $clean)->first();
         if ($event !== null) {
-            return $event->resolveActiveMatch();
+            return $event->findActiveMatch() ?? $event->makePlaceholderMatch();
         }
 
         return null;
@@ -539,7 +560,22 @@ class OverlayMatch extends Model
             'event_games_count' => $eventStats['games'],
             'series_games' => $history->seriesSummary($this),
             'event_schedule' => $this->eventScheduleSummary(),
+            'bracket' => $this->eventBracket(),
         ];
+    }
+
+    /**
+     * Single-elimination bracket of the tournament event for the Bracket scene.
+     *
+     * @return array{rounds: list<array<string, mixed>>, champion: array<string, mixed>|null}
+     */
+    public function eventBracket(): array
+    {
+        if (! $this->tournament_event_id || $this->event === null) {
+            return ['rounds' => [], 'champion' => null];
+        }
+
+        return app(TournamentBracketService::class)->build($this->event);
     }
 
     /**

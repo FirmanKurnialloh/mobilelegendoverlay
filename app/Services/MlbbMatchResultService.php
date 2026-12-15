@@ -167,4 +167,102 @@ class MlbbMatchResultService
             'fetched_at' => now()->toIso8601String(),
         ];
     }
+
+    /**
+     * Normalize post-match statistics extracted from a screenshot or manual editor
+     * into the same schema produced by the MLBB matchTools API.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function normalizeScreenshotResult(array $input): array
+    {
+        $rawBlue = is_array($input['blue_players'] ?? null) ? array_values($input['blue_players']) : [];
+        $rawRed = is_array($input['red_players'] ?? null) ? array_values($input['red_players']) : [];
+
+        $localHeroIds = [];
+        foreach (array_merge($rawBlue, $rawRed) as $player) {
+            if (is_array($player) && is_numeric($player['local_hero_id'] ?? null)) {
+                $localHeroIds[] = (int) $player['local_hero_id'];
+            }
+        }
+        $localHeroIds = array_values(array_unique($localHeroIds));
+
+        $externalHeroMap = $localHeroIds === []
+            ? []
+            : Hero::query()
+                ->whereIn('id', $localHeroIds)
+                ->pluck('external_id', 'id')
+                ->all();
+
+        $blueKills = max(0, (int) ($input['blue_kills'] ?? 0));
+        $redKills = max(0, (int) ($input['red_kills'] ?? 0));
+
+        $normalizeSide = function (array $players, int $camp, int $teamKills) use ($externalHeroMap): array {
+            $normalized = [];
+
+            foreach (array_slice($players, 0, 5) as $idx => $player) {
+                if (! is_array($player)) {
+                    continue;
+                }
+
+                $localHeroId = is_numeric($player['local_hero_id'] ?? null) ? (int) $player['local_hero_id'] : null;
+                $kills = max(0, (int) ($player['kill_num'] ?? 0));
+                $deaths = max(0, (int) ($player['dead_num'] ?? 0));
+                $assists = max(0, (int) ($player['assist_num'] ?? 0));
+                $fightRate = isset($player['fight_rate']) && is_numeric($player['fight_rate'])
+                    ? max(0, min(100, (int) $player['fight_rate']))
+                    : ($teamKills > 0 ? min(100, (int) round((($kills + $assists) / $teamKills) * 100)) : 0);
+
+                $name = trim((string) ($player['name'] ?? ''));
+
+                $normalized[] = [
+                    'name' => $name !== '' ? $name : 'Player '.($idx + 1),
+                    'camp' => $camp,
+                    'heroid' => $localHeroId !== null ? (int) ($externalHeroMap[$localHeroId] ?? 0) : 0,
+                    'local_hero_id' => $localHeroId,
+                    'battle_skill_id' => 0,
+                    'kill_num' => $kills,
+                    'dead_num' => $deaths,
+                    'assist_num' => $assists,
+                    'gold_total' => max(0, (int) ($player['gold_total'] ?? 0)),
+                    'max_level' => max(1, min(15, (int) ($player['max_level'] ?? 15))),
+                    'score' => round(max(0.0, min(30.0, (float) ($player['score'] ?? 0))), 1),
+                    'grade' => 0,
+                    'is_mvp' => (bool) ($player['is_mvp'] ?? false),
+                    'hero_hurt' => 0,
+                    'hero_hurt_rate' => max(0, min(100, (int) ($player['hero_hurt_rate'] ?? 0))),
+                    'hurted' => 0,
+                    'hurted_rate' => 0,
+                    'tower_hurt' => 0,
+                    'tower_hurt_rate' => 0,
+                    'destroy_tower_num' => 0,
+                    'fight_rate' => $fightRate,
+                    'equip_list' => [0, 0, 0, 0, 0, 0],
+                ];
+            }
+
+            return $normalized;
+        };
+
+        $winnerSide = in_array($input['winner_side'] ?? null, ['blue', 'red'], true)
+            ? (string) $input['winner_side']
+            : null;
+
+        return [
+            'match_id' => null,
+            'source' => 'screenshot',
+            'name' => '',
+            'battle_id' => trim((string) ($input['battle_id'] ?? '')),
+            'end_time' => now()->format('Y-m-d H:i:s'),
+            'game_time' => max(0, (int) ($input['game_time'] ?? 0)),
+            'win_camp' => $winnerSide === 'blue' ? 1 : ($winnerSide === 'red' ? 2 : 0),
+            'winner_side' => $winnerSide,
+            'blue_kills' => $blueKills,
+            'red_kills' => $redKills,
+            'blue_players' => $normalizeSide($rawBlue, 1, $blueKills),
+            'red_players' => $normalizeSide($rawRed, 2, $redKills),
+            'fetched_at' => now()->toIso8601String(),
+        ];
+    }
 }
