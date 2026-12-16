@@ -260,6 +260,45 @@ export default function LiveConsoleSection({
         }
     };
 
+    const handleSwapPostMatchTeams = async (gameNumber, postData) => {
+        if (!postData || !onSaveMlbbMatchResult) {
+            return;
+        }
+        const sanitizePlayer = (p, idx) => ({
+            name: String(p?.name || '').trim() || `Player ${idx + 1}`,
+            local_hero_id: p?.local_hero_id ? Number(p.local_hero_id) : null,
+            kill_num: Math.max(0, Math.min(100, Math.round(Number(p?.kill_num || 0)))),
+            dead_num: Math.max(0, Math.min(100, Math.round(Number(p?.dead_num || 0)))),
+            assist_num: Math.max(0, Math.min(100, Math.round(Number(p?.assist_num || 0)))),
+            gold_total: Math.max(0, Math.min(200000, Math.round(Number(p?.gold_total || 0)))),
+            max_level: Math.max(1, Math.min(15, Math.round(Number(p?.max_level || 15)))),
+            score: Math.max(0, Math.min(30, Number(p?.score || 0))),
+            is_mvp: Boolean(p?.is_mvp),
+            hero_hurt_rate: Math.max(0, Math.min(100, Math.round(Number(p?.hero_hurt_rate || 0)))),
+            fight_rate: Math.max(0, Math.min(100, Math.round(Number(p?.fight_rate || 0)))),
+        });
+
+        setFetchingMatchGame(gameNumber);
+        try {
+            await onSaveMlbbMatchResult(gameNumber, null, {
+                battle_id: String(postData.battle_id || ''),
+                winner_side:
+                    postData.winner_side === 'blue'
+                        ? 'red'
+                        : postData.winner_side === 'red'
+                          ? 'blue'
+                          : null,
+                game_time: Math.max(0, Math.round(Number(postData.game_time || 0))),
+                blue_kills: Math.max(0, Math.round(Number(postData.red_kills || 0))),
+                red_kills: Math.max(0, Math.round(Number(postData.blue_kills || 0))),
+                blue_players: (postData.red_players || []).slice(0, 5).map(sanitizePlayer),
+                red_players: (postData.blue_players || []).slice(0, 5).map(sanitizePlayer),
+            });
+        } finally {
+            setFetchingMatchGame(null);
+        }
+    };
+
     const handleFetchMatchResult = async (gameNumber) => {
         const raw = (matchIdInputs[gameNumber] ?? seriesGamesMap.get(gameNumber)?.mlbb_match_id ?? '').trim();
         if (!raw || !onSaveMlbbMatchResult) {
@@ -1907,6 +1946,17 @@ export default function LiveConsoleSection({
                                         >
                                             {postData ? 'Edit Statistik' : 'Input Manual'}
                                         </Button>
+
+                                        {postData && (
+                                            <Button
+                                                size="sm"
+                                                disabled={fetchingMatchGame === gNum}
+                                                onClick={() => handleSwapPostMatchTeams(gNum, postData)}
+                                                title="Tukar seluruh statistik pemain, kill & pemenang antara tim Blue dan Red"
+                                            >
+                                                ⇄ Tukar Tim
+                                            </Button>
+                                        )}
 
                                         {postData && (
                                             <Button

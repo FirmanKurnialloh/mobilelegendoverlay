@@ -6,6 +6,28 @@ Format mengacu pada [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 
 ---
 
+## [2026-12-16] - Kalibrasi OCR Multi-Rasio, Tukar Tim Post-Match, Edit Skor Jadwal & Auto-Standby
+
+### Ditambahkan
+- **Edit Skor Inline di Halaman Jadwal Match:**
+  - Endpoint baru `PATCH /studio/matches/{match}/score` (`UpdateStudioMatchScoreRequest` & `StudioMatchController::updateScore`) untuk mengedit skor seri (`0–4`) langsung dari daftar **Jadwal Match**.
+  - Otomatis memperbarui status match (`finished` saat seri selesai atau kembali ke `scheduled`/`live` jika skor diturunkan), memajukan pemenang ke babak berikutnya pada bagan turnamen, dan menaikkan `state_version` agar overlay OBS ikut ter-update.
+  - Mode edit skor inline di `MatchesSection` (klik tombol **Edit Skor** atau klik angka skor langsung, mendukung `Enter` simpan dan `Esc` batal).
+- **Fitur Tukar Tim (Blue ↔ Red) pada Statistik Post-Match Game:**
+  - Tombol **⇄ Tukar Tim (Blue ↔ Red)** yang menonjol di bar ringkasan atas `ScreenshotStatsModal` lengkap dengan indikator status tukar, serta tombol 1-klik **⇄ Tukar Tim** pada setiap baris game tersimpan di tab **Victory**.
+
+### Diperbaiki & Ditingkatkan
+- **Akurasi OCR Multi-Rasio Layar (`matchIdOcr.js`):**
+  - Deteksi otomatis 8 ikon kolom header (`⚔ 💀 ✊ $`) di bar Biru/Merah sehingga koordinat kolom `K/D/A`, `Gold`, `Medal`, `IGN`, dan `Level` terkalibrasi otomatis pada rasio layar `16:9`, `19.5:9`, `20:9`, `21:9`, maupun tablet/emulator.
+  - Penghapusan tag clan/guild berwarna emas/kuning dan ikon gender (`♂/♀`) kini dilakukan pada resolusi asli `1x` piksel sebelum upscale agar tag yang menempel rapat tanpa spasi tetap bersih terhapus tanpa mengganggu IGN putih.
+  - Deteksi MVP otomatis dari kepadatan piksel pita merah medali MVP (termasuk MVP yang tidak berada di baris pertama), pembacaan rating & level per sel, pemulihan digit level yang terpotong latar portrait, dan validasi silang total kill tim terhadap jumlah kill 5 pemain.
+- **Sinkronisasi Pemenang & Skor Series saat Edit/Tukar Tim Post-Match:**
+  - `MatchResultController::store()` kini otomatis menyesuaikan `blue_series_score`, `red_series_score`, status series, serta `winner` saat pemenang pada game yang sudah tersimpan ditukar (`blue` ↔ `red`).
+- **Auto-Scene Standby saat Aktivasi Live dari Jadwal:**
+  - Mengaktifkan match dari halaman **Jadwal Match** (`StudioMatchController::activate`) otomatis mengatur `active_scene` ke `standby` sehingga Live Control Panel dan overlay OBS langsung menampilkan scene **Jadwal / Standby**.
+
+---
+
 ## [2026-12-16] - Bagan Turnamen di Standby, OCR Statistik Screenshot & Statistik Pemain Event (`6930cd0`)
 
 ### Ditambahkan

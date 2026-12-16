@@ -391,3 +391,86 @@ test('saving post-match stats automatically updates player names on match and te
 
     expect(MatchGame::query()->where('overlay_match_id', $match->id)->count())->toBe(0);
 });
+
+test('swapping teams on a saved post-match game flips winner, series score, players, and event stats cleanly', function (): void {
+    $event = TournamentEvent::factory()->create(['name' => 'Swap Cup']);
+    $blueTeam = Team::factory()->create(['tournament_event_id' => $event->id, 'name' => 'Alpha']);
+    $redTeam = Team::factory()->create(['tournament_event_id' => $event->id, 'name' => 'Beta']);
+    $match = OverlayMatch::factory()->create([
+        'tournament_event_id' => $event->id,
+        'tournament_name' => $event->name,
+        'series_format' => 'BO3',
+        'blue_team_id' => $blueTeam->id,
+        'red_team_id' => $redTeam->id,
+        'blue_team_name' => $blueTeam->name,
+        'red_team_name' => $redTeam->name,
+    ]);
+
+    $fanny = Hero::factory()->create(['external_id' => 17, 'name' => 'Fanny']);
+    $ling = Hero::factory()->create(['external_id' => 84, 'name' => 'Ling']);
+
+    $bluePlayer = [
+        'name' => 'PlayerBlue',
+        'local_hero_id' => $fanny->id,
+        'kill_num' => 9,
+        'dead_num' => 1,
+        'assist_num' => 5,
+        'gold_total' => 13500,
+        'max_level' => 15,
+        'score' => 11.2,
+        'is_mvp' => true,
+        'hero_hurt_rate' => 35,
+        'fight_rate' => 70,
+    ];
+    $redPlayer = [
+        'name' => 'PlayerRed',
+        'local_hero_id' => $ling->id,
+        'kill_num' => 2,
+        'dead_num' => 5,
+        'assist_num' => 3,
+        'gold_total' => 8200,
+        'max_level' => 12,
+        'score' => 5.5,
+        'is_mvp' => false,
+        'hero_hurt_rate' => 18,
+        'fight_rate' => 50,
+    ];
+
+    $this->postJson(route('matches.games.mlbb_result', $match), [
+        'game_number' => 1,
+        'post_match_data' => [
+            'game_time' => 780,
+            'winner_side' => 'blue',
+            'blue_kills' => 20,
+            'red_kills' => 10,
+            'blue_players' => [$bluePlayer],
+            'red_players' => [$redPlayer],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('match.blue_series_score', 1)
+        ->assertJsonPath('match.red_series_score', 0)
+        ->assertJsonPath('match.series_games.0.winner', 'blue');
+
+    // Swap teams on Game 1: red wins, scores flip 0-1, kills flip 10-20, players swap.
+    $this->postJson(route('matches.games.mlbb_result', $match), [
+        'game_number' => 1,
+        'post_match_data' => [
+            'game_time' => 780,
+            'winner_side' => 'red',
+            'blue_kills' => 10,
+            'red_kills' => 20,
+            'blue_players' => [$redPlayer],
+            'red_players' => [$bluePlayer],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('match.blue_series_score', 0)
+        ->assertJsonPath('match.red_series_score', 1)
+        ->assertJsonPath('match.series_games.0.winner', 'red')
+        ->assertJsonPath('match.blue_players.0', 'PlayerRed')
+        ->assertJsonPath('match.red_players.0', 'PlayerBlue')
+        ->assertJsonPath("allEventStats.{$fanny->id}.wins", 1)
+        ->assertJsonPath("allEventStats.{$ling->id}.wins", 0);
+
+    expect($blueTeam->fresh()->players[0])->toBe('PlayerRed')
+        ->and($redTeam->fresh()->players[0])->toBe('PlayerBlue');
+});

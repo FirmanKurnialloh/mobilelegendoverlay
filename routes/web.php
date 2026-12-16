@@ -74,6 +74,7 @@ Route::middleware('auth')->group(function (): void {
     Route::delete('/studio/events/{event}/matches', [StudioMatchController::class, 'reset'])->name('studio.matches.reset');
     Route::delete('/studio/events/{event}/teams', [StudioTeamController::class, 'reset'])->name('studio.teams.reset');
     Route::post('/studio/matches/{match}/activate', [StudioMatchController::class, 'activate'])->name('studio.matches.activate');
+    Route::patch('/studio/matches/{match}/score', [StudioMatchController::class, 'updateScore'])->name('studio.matches.score');
     Route::delete('/studio/matches/{match}', [StudioMatchController::class, 'destroy'])->name('studio.matches.destroy');
 
     Route::post('/matches/{match}/draft/assign', [DraftController::class, 'assign'])->name('matches.draft.assign');

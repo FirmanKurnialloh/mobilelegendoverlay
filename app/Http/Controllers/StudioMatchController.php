@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\GenerateBracketRequest;
 use App\Http\Requests\ImportMatchesRequest;
 use App\Http\Requests\StoreStudioMatchRequest;
+use App\Http\Requests\UpdateStudioMatchScoreRequest;
 use App\Models\OverlayMatch;
 use App\Models\Team;
 use App\Models\TournamentEvent;
@@ -155,6 +156,41 @@ class StudioMatchController extends Controller
         return response()->json($studio->buildPayload($event->fresh()));
     }
 
+    public function updateScore(
+        UpdateStudioMatchScoreRequest $request,
+        OverlayMatch $match,
+        StudioStateService $studio,
+    ): JsonResponse {
+        $validated = $request->validated();
+
+        $event = DB::transaction(function () use ($match, $validated): TournamentEvent {
+            $locked = OverlayMatch::query()->whereKey($match->id)->lockForUpdate()->firstOrFail();
+            $event = $locked->tournament_event_id !== null
+                ? TournamentEvent::query()->findOrFail($locked->tournament_event_id)
+                : TournamentEvent::firstOrCreateDefault();
+
+            $locked->blue_series_score = (int) $validated['blue_series_score'];
+            $locked->red_series_score = (int) $validated['red_series_score'];
+
+            if ($locked->isSeriesFinished()) {
+                $locked->status = 'finished';
+            } elseif ($locked->status === 'finished') {
+                $locked->status = (int) $event->active_match_id === (int) $locked->id ? 'live' : 'scheduled';
+            }
+
+            $locked->state_version = (int) $locked->state_version + 1;
+            $locked->save();
+
+            if ($event->active_match_id !== null && (int) $event->active_match_id !== (int) $locked->id) {
+                OverlayMatch::query()->whereKey($event->active_match_id)->increment('state_version');
+            }
+
+            return $event->fresh();
+        });
+
+        return response()->json($studio->buildPayload($event));
+    }
+
     public function reset(TournamentEvent $event, StudioStateService $studio): JsonResponse
     {
         DB::transaction(function () use ($event): void {
@@ -196,6 +232,7 @@ class StudioMatchController extends Controller
 
             $match->tournament_event_id = $event->id;
             $match->status = 'live';
+            $match->active_scene = 'standby';
             $match->state_version = max((int) $match->state_version, $maxVersion) + 1;
             $match->save();
 

@@ -115,18 +115,26 @@ class MatchResultController extends Controller
                 }
             }
 
-            if ($game->winner === null && in_array($postMatchData['winner_side'] ?? null, ['blue', 'red'], true)) {
-                $game->winner = $postMatchData['winner_side'];
+            $previousWinner = $game->winner;
+            $nextWinner = in_array($postMatchData['winner_side'] ?? null, ['blue', 'red'], true)
+                ? (string) $postMatchData['winner_side']
+                : null;
 
-                if ($game->winner === 'blue') {
+            if ($nextWinner !== null && $previousWinner !== $nextWinner) {
+                if ($previousWinner === 'blue') {
+                    $locked->blue_series_score = max(0, (int) $locked->blue_series_score - 1);
+                } elseif ($previousWinner === 'red') {
+                    $locked->red_series_score = max(0, (int) $locked->red_series_score - 1);
+                }
+
+                if ($nextWinner === 'blue') {
                     $locked->blue_series_score = min(4, (int) $locked->blue_series_score + 1);
-                } else {
+                } elseif ($nextWinner === 'red') {
                     $locked->red_series_score = min(4, (int) $locked->red_series_score + 1);
                 }
 
-                if ($locked->isSeriesFinished()) {
-                    $locked->status = 'finished';
-                }
+                $game->winner = $nextWinner;
+                $locked->status = $locked->isSeriesFinished() ? 'finished' : 'live';
             }
             $game->save();
 

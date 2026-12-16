@@ -171,3 +171,53 @@ it('validates standby view mode and loop duration bounds', function (): void {
     ])->assertUnprocessable()
         ->assertJsonValidationErrors(['standby_loop_seconds']);
 });
+
+it('updates match score from the schedule page, toggles finished status, and advances bracket winner', function (): void {
+    $this->actingAs(User::factory()->create());
+    $event = TournamentEvent::factory()->create();
+    $teams = Team::factory()->count(4)->create(['tournament_event_id' => $event->id]);
+
+    $this->postJson(route('studio.bracket.generate', $event), [
+        'team_ids' => $teams->pluck('id')->all(),
+        'seeding' => 'order',
+        'round_formats' => ['BO3', 'BO5'],
+    ])->assertOk();
+
+    $semiOne = OverlayMatch::query()
+        ->where('tournament_event_id', $event->id)
+        ->where('bracket_round', 1)
+        ->where('bracket_position', 0)
+        ->firstOrFail();
+
+    $final = OverlayMatch::query()
+        ->where('tournament_event_id', $event->id)
+        ->where('bracket_round', 2)
+        ->firstOrFail();
+
+    $this->patchJson(route('studio.matches.score', $semiOne), [
+        'blue_series_score' => 2,
+        'red_series_score' => 1,
+    ])->assertOk();
+
+    expect($semiOne->fresh()->blue_series_score)->toBe(2)
+        ->and($semiOne->fresh()->red_series_score)->toBe(1)
+        ->and($semiOne->fresh()->status)->toBe('finished')
+        ->and($final->fresh()->blue_team_id)->toBe($semiOne->blue_team_id);
+
+    // Lowering score back to unfinished restores scheduled status.
+    $this->patchJson(route('studio.matches.score', $semiOne), [
+        'blue_series_score' => 1,
+        'red_series_score' => 1,
+    ])->assertOk();
+
+    expect($semiOne->fresh()->blue_series_score)->toBe(1)
+        ->and($semiOne->fresh()->red_series_score)->toBe(1)
+        ->and($semiOne->fresh()->status)->toBe('scheduled');
+
+    // Out-of-range score fails validation.
+    $this->patchJson(route('studio.matches.score', $semiOne), [
+        'blue_series_score' => 5,
+        'red_series_score' => -1,
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['blue_series_score', 'red_series_score']);
+});

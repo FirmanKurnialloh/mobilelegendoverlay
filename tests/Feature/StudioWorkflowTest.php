@@ -188,12 +188,15 @@ test('event slug OBS route dynamically resolves and tracks active match switches
     $v2 = $state2->json('state_version');
     expect($v2)->toBeGreaterThan($v1);
 
-    // Re-activating Match 1 bumps version even higher so OBS switches immediately.
-    $this->postJson(route('studio.matches.activate', ['match' => $m1Slug]))->assertOk();
+    // Re-activating Match 1 switches it to standby and bumps version even higher so OBS switches immediately.
+    $this->postJson(route('studio.matches.activate', ['match' => $m1Slug]))
+        ->assertOk()
+        ->assertJsonPath('match.active_scene', 'standby');
     $state3 = $this->getJson(route('matches.state', ['match' => 'msc-stage', 'v' => $v2]))
         ->assertOk()
         ->assertJsonPath('unchanged', false)
         ->assertJsonPath('match.id', $m1Id)
+        ->assertJsonPath('match.active_scene', 'standby')
         ->assertJsonPath('match.blue_team_name', 'ONIC');
     expect($state3->json('state_version'))->toBeGreaterThan($v2);
 });

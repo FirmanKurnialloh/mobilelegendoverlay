@@ -493,6 +493,24 @@ export default function Index({
         }
     };
 
+    const handleUpdateMatchScore = async (item, blueScore, redScore) => {
+        if (!item?.id) {
+            return false;
+        }
+        try {
+            const payload = await apiRequest(`/studio/matches/${item.slug || item.id}/score`, 'PATCH', {
+                blue_series_score: blueScore,
+                red_series_score: redScore,
+            });
+            applyStudioPayload(payload);
+            pushToast(`Skor ${item.label} diperbarui menjadi ${blueScore} - ${redScore}.`);
+            return true;
+        } catch (err) {
+            pushToast(err.message, 'error');
+            return false;
+        }
+    };
+
     const handleResetMatches = async () => {
         if (!activeEvent?.id || !window.confirm('Reset jadwal? Semua match pada event ini (termasuk bagan) akan dihapus.')) {
             return;
@@ -912,6 +930,7 @@ export default function Index({
                         onNewMatch={openMatchModalWithGuard}
                         onImportMatches={handleImportMatches}
                         onActivateMatch={handleActivateMatch}
+                        onUpdateMatchScore={handleUpdateMatchScore}
                         onDeleteMatch={handleDeleteMatch}
                     />
                 )}

@@ -19,6 +19,7 @@ const UI_NOISE_WORDS = new Set([
     'continue',
     'lanjutkan',
     'keluar',
+    'quit',
     'share',
     'bagikan',
     'save',
@@ -32,6 +33,7 @@ const UI_NOISE_WORDS = new Set([
     'report',
     'follow',
     'like',
+    'all',
     'semua',
     'quick',
     'chat',
@@ -189,32 +191,35 @@ export function parseHeaderStats(headerText, headerWords = [], cropWidth = 1000)
     const source = String(headerText || '');
     const gameTime = parseDurationSeconds(source);
 
-    // Winner side detection via word horizontal position.
+    // Winner side detection: centered VICTORY/DEFEAT is always from Blue (left) perspective;
+    // only a far-right VICTORY (> 72% width) indicates Red-side Victory.
     let winnerSide = null;
     for (const word of headerWords) {
         const lower = word.text.toLowerCase().replace(/[^a-z]/g, '');
         const centerX = ((word.bbox.x0 + word.bbox.x1) / 2) / Math.max(1, cropWidth);
         if (lower.includes('victor') || lower === 'menang') {
-            winnerSide = centerX > 0.58 ? 'red' : 'blue';
+            winnerSide = centerX > 0.72 ? 'red' : 'blue';
             break;
         }
         if (lower.includes('defeat') || lower === 'kalah') {
-            winnerSide = centerX > 0.58 ? 'blue' : 'red';
+            winnerSide = centerX > 0.72 ? 'blue' : 'red';
             break;
         }
     }
     if (!winnerSide) {
-        if (/\b(?:victory|menang)\b/i.test(source)) {
+        if (/\b(?:victor[yv]|menang)\b/i.test(source)) {
             winnerSide = 'blue';
         } else if (/\b(?:defeat|kalah)\b/i.test(source)) {
             winnerSide = 'red';
         }
     }
 
-    // Total team kills from header: e.g. "27 VICTORY 13" or "27 VS 13" or largest left/right integers.
+    // Total team kills from header: e.g. "27 VICTORY 13" or "21' VICTORY 10".
     let blueKills = null;
     let redKills = null;
-    const bannerMatch = source.match(/\b(\d{1,2})\s+(?:victory|defeat|menang|kalah|vs|-|—)\s+(\d{1,2})\b/i);
+    const bannerMatch = source.match(
+        /\b(\d{1,2})['"`’]?\s+(?:victor[yv]|defeat|menang|kalah|vs|-|—)\s+(\d{1,2})\b/i,
+    );
     if (bannerMatch) {
         blueKills = Number(bannerMatch[1]);
         redKills = Number(bannerMatch[2]);
@@ -233,9 +238,9 @@ export function parseHeaderStats(headerText, headerWords = [], cropWidth = 1000)
             }
             const centerX = ((word.bbox.x0 + word.bbox.x1) / 2) / Math.max(1, cropWidth);
             const height = word.bbox.y1 - word.bbox.y0;
-            if (centerX >= 0.05 && centerX <= 0.45) {
+            if (centerX >= 0.05 && centerX <= 0.44) {
                 leftCandidates.push({ value, height, centerX });
-            } else if (centerX >= 0.55 && centerX <= 0.95) {
+            } else if (centerX >= 0.56 && centerX <= 0.95) {
                 rightCandidates.push({ value, height, centerX });
             }
         }
@@ -258,25 +263,22 @@ export function parseScoreToken(text) {
         return null;
     }
 
-    // Standard decimal like "11.5", "9.2", "7.27" (trailing medal glare digit trimmed to 1 decimal).
     const decMatch = raw.match(/(\d{1,2})\s*[.,]\s*(\d)/);
     if (decMatch) {
         const val = Number(`${decMatch[1]}.${decMatch[2]}`);
-        if (val >= 2.0 && val <= 20.0) {
+        if (val >= 2.5 && val <= 20.0) {
             return val;
         }
     }
 
-    // Space-separated decimal like "9 2" -> 9.2.
     const spacedMatch = raw.match(/\b(\d{1,2})\s+(\d)\b/);
     if (spacedMatch) {
         const val = Number(`${spacedMatch[1]}.${spacedMatch[2]}`);
-        if (val >= 2.0 && val <= 20.0) {
+        if (val >= 2.5 && val <= 20.0) {
             return val;
         }
     }
 
-    // Missing decimal point like "115" -> 11.5 or "47" -> 4.7.
     const digits = raw.replace(/[^0-9]/g, '');
     if (digits.length === 3) {
         const val = Number(`${digits.slice(0, 2)}.${digits[2]}`);
@@ -286,7 +288,7 @@ export function parseScoreToken(text) {
     }
     if (digits.length === 2) {
         const val = Number(`${digits[0]}.${digits[1]}`);
-        if (val >= 2.0 && val <= 9.9) {
+        if (val >= 2.5 && val <= 9.9) {
             return val;
         }
     }
@@ -294,25 +296,35 @@ export function parseScoreToken(text) {
     return null;
 }
 
-export function parseLevelToken(text) {
+export function parseLevelToken(text, gameTimeSeconds = 0) {
     const raw = String(text || '').replace(/[^0-9]/g, '');
     if (!raw) {
         return null;
     }
+    let val = null;
     if (raw.length === 1 || raw.length === 2) {
-        const val = Number(raw);
-        if (val >= 1 && val <= 15) {
-            return val;
+        const n = Number(raw);
+        if (n >= 1 && n <= 15) {
+            val = n;
         }
-    }
-    // e.g. "157" when portrait edge adds a trailing digit to "15".
-    if (raw.length >= 2) {
+    } else if (raw.length >= 2) {
         const prefix2 = Number(raw.slice(0, 2));
         if (prefix2 >= 10 && prefix2 <= 15) {
-            return prefix2;
+            val = prefix2;
         }
     }
-    return null;
+
+    if (val === null) {
+        return null;
+    }
+
+    // In games lasting >= 8 minutes, a single-digit OCR reading 0..5 on a bright portrait corner
+    // is a clipped leading "1" (e.g. "15" -> "5", "12" -> "2", "11" -> "1").
+    if (gameTimeSeconds >= 480 && val <= 5) {
+        return 10 + val;
+    }
+
+    return val;
 }
 
 export function parseKdaGoldRowText(text, side) {
@@ -330,7 +342,6 @@ export function parseKdaGoldRowText(text, side) {
     const remaining = [];
 
     for (const token of tokens) {
-        // Explicit slash K/D/A: "8/1/14"
         const slash = token.match(/^(\d{1,2})[/\\|](\d{1,2})[/\\|](\d{1,2})$/);
         if (slash && killNum === null) {
             killNum = Number(slash[1]);
@@ -339,14 +350,12 @@ export function parseKdaGoldRowText(text, side) {
             continue;
         }
 
-        // Gold with 'k' suffix: "13.7k"
         const kGold = token.match(/^(\d{1,2}[.,]\d)[kK]$/);
         if (kGold && goldTotal === null) {
             goldTotal = Math.round(Number(kGold[1].replace(',', '.')) * 1000);
             continue;
         }
 
-        // Gold with thousands separator: "13,780" or "13.780"
         const sepGold = token.match(/^(\d{1,2})[.,](\d{3})$/);
         if (sepGold && goldTotal === null) {
             goldTotal = Number(`${sepGold[1]}${sepGold[2]}`);
@@ -370,8 +379,6 @@ export function parseKdaGoldRowText(text, side) {
     }
 
     if (killNum === null && remaining.length >= 3) {
-        // On Blue side, K D A are the leftmost 3 small numbers (or last 3 if noise preceded);
-        // on Red side, Gold is leftmost and K D A follow on the right.
         const triplet = side === 'blue' ? remaining.slice(-3) : remaining.slice(0, 3);
         killNum = triplet[0];
         deadNum = triplet[1];
@@ -383,12 +390,11 @@ export function parseKdaGoldRowText(text, side) {
 
 function cleanOcrIgn(raw) {
     let cleaned = String(raw || '')
-        .replace(/^[\s@&©®™•·*°<>|]+/, '')
-        .replace(/[\s@&©®™•·*°]+$/, '')
+        .replace(/^[\s@&©®™•·*°<>|«»]+/, '')
+        .replace(/[\s@&©®™•·*°«»]+$/, '')
         .replace(/\s+/g, ' ')
         .trim();
 
-    // Strip bracketed clan/guild tags like "[EVOS] Branz" or "Branz [EVOS]" when an IGN remains.
     const leadingBracket = cleaned.match(/^\[[^\]]{1,8}\]\s+(.+)$/);
     if (leadingBracket && leadingBracket[1].trim().length >= 2) {
         cleaned = leadingBracket[1].trim();
@@ -402,9 +408,7 @@ function cleanOcrIgn(raw) {
 }
 
 /**
- * Sample the brightest text pixels inside an OCR word's bounding box on the
- * original RGB canvas to distinguish MLBB's warm gold/yellow squad/clan tags
- * from cool white/lavender player IGNs.
+ * Sample brightest non-cyan glyph pixels inside a word's bbox to detect warm gold clan tags.
  */
 function sampleWordColorMetrics(colorCtx, canvasW, canvasH, bbox) {
     const x0 = Math.max(0, Math.min(canvasW - 1, Math.floor(bbox.x0)));
@@ -428,8 +432,6 @@ function sampleWordColorMetrics(colorCtx, canvasW, canvasH, bbox) {
         return null;
     }
 
-    // Focus on the brightest 35% of non-cyan glyph pixels (excluding bright cyan ♂ icons
-    // that occasionally merge into the edge of a trailing Red squad tag like "8.1@").
     const nonCyan = pixels.filter((p) => p.b - p.r < 90);
     const pool = nonCyan.length >= 8 ? nonCyan : pixels;
     pool.sort((a, b) => b.lum - a.lum);
@@ -457,8 +459,7 @@ function sampleWordColorMetrics(colorCtx, canvasW, canvasH, bbox) {
 }
 
 /**
- * Remove MLBB squad/clan tags (gold/yellow text on the leading edge of Blue IGNs
- * or trailing edge of Red IGNs) and stray gender icons while keeping multi-word IGNs intact.
+ * Secondary word-level safety pass to strip any residual warm gold clan tag token.
  */
 export function stripClanTagWordsFromRow(rowWords, colorCtx, canvasW, canvasH, side) {
     const sorted = [...(rowWords || [])].sort((a, b) => a.bbox.x0 - b.bbox.x0);
@@ -495,31 +496,24 @@ export function stripClanTagWordsFromRow(rowWords, colorCtx, canvasW, canvasH, s
     const remaining = [...withMetrics];
 
     if (side === 'blue') {
-        // On Blue side, gender icon / badge / gold clan tag appear at the START (left).
         while (remaining.length > 1) {
             const head = remaining[0];
             const cleanToken = head.word.text.replace(/[^a-zA-Z0-9]/g, '');
-            const isTinySymbol = cleanToken.length === 0;
-            const isTagLength = cleanToken.length <= 8;
-            if (isTinySymbol || (isTagLength && isWarmClanWord(head.metrics, remaining.slice(1)))) {
+            if (cleanToken.length === 0 || (cleanToken.length <= 8 && isWarmClanWord(head.metrics, remaining.slice(1)))) {
                 remaining.shift();
                 continue;
             }
             break;
         }
     } else {
-        // On Red side, gold clan tag / gender icon appear at the END (right).
         while (remaining.length > 1) {
             const tail = remaining[remaining.length - 1];
             const cleanToken = tail.word.text.replace(/[^a-zA-Z0-9]/g, '');
-            const isTinySymbol = cleanToken.length === 0;
-            const isTagLength = cleanToken.length <= 8;
-            const isCyanGenderIcon =
-                cleanToken.length <= 2 && tail.metrics !== null && tail.metrics.avgRB <= -110;
+            const isCyanGenderIcon = cleanToken.length <= 2 && tail.metrics !== null && tail.metrics.avgRB <= -110;
             if (
-                isTinySymbol ||
+                cleanToken.length === 0 ||
                 isCyanGenderIcon ||
-                (isTagLength && isWarmClanWord(tail.metrics, remaining.slice(0, -1)))
+                (cleanToken.length <= 8 && isWarmClanWord(tail.metrics, remaining.slice(0, -1)))
             ) {
                 remaining.pop();
                 continue;
@@ -726,16 +720,14 @@ function parseRowTokensFallback(rowWords, cropWidth, side) {
     });
 
     const ocrName = nameTokens.join(' ').trim();
-    const hasStat =
-        killNum !== null ||
-        goldTotal !== null ||
-        score !== null ||
-        isMvp ||
-        heroHurtRate !== null ||
-        ocrName.length >= 2;
-
     return {
-        hasStat,
+        hasStat:
+            killNum !== null ||
+            goldTotal !== null ||
+            score !== null ||
+            isMvp ||
+            heroHurtRate !== null ||
+            ocrName.length >= 2,
         ocrName,
         killNum,
         deadNum,
@@ -748,10 +740,16 @@ function parseRowTokensFallback(rowWords, cropWidth, side) {
     };
 }
 
-function attachRosterAndPicks(parsedRows, rosterHints = {}) {
+function attachRosterAndPicks(parsedRows, rosterHints = {}, fallbackLevel = 15) {
     const rosterPlayers = Array.isArray(rosterHints.players) ? rosterHints.players : [];
     const rosterPicks = Array.isArray(rosterHints.picks) ? rosterHints.picks : [];
     const usedRosterSlots = new Set();
+
+    // Compute median of valid detected levels for this team so missing level slots get a realistic value.
+    const validLevels = parsedRows.map((r) => r.maxLevel).filter((lv) => Number.isFinite(lv) && lv >= 1 && lv <= 15);
+    validLevels.sort((a, b) => a - b);
+    const teamFallbackLevel =
+        validLevels.length > 0 ? validLevels[Math.floor(validLevels.length / 2)] : fallbackLevel;
 
     return parsedRows.map((row, idx) => {
         let matchedSlot = null;
@@ -788,7 +786,7 @@ function attachRosterAndPicks(parsedRows, rosterHints = {}) {
             dead_num: row.deadNum ?? 0,
             assist_num: row.assistNum ?? 0,
             gold_total: row.goldTotal ?? 0,
-            max_level: row.maxLevel ?? 15,
+            max_level: row.maxLevel ?? teamFallbackLevel,
             score: row.score ?? 0,
             is_mvp: Boolean(row.isMvp),
             hero_hurt_rate: row.heroHurtRate ?? 0,
@@ -839,10 +837,6 @@ function loadImageFromFile(file) {
     });
 }
 
-/**
- * Normalize grayscale luminance of a rectangular sub-region on a canvas context
- * using percentile contrast stretching and automatic dark-UI inversion.
- */
 function normalizeRegionInPlace(ctx, rx, ry, rw, rh, contrast = 2.0) {
     const imageData = ctx.getImageData(rx, ry, rw, rh);
     const data = imageData.data;
@@ -862,7 +856,6 @@ function normalizeRegionInPlace(ctx, rx, ry, rw, rh, contrast = 2.0) {
     const avg = sum / count;
     const isDarkUi = avg < 150;
 
-    // Sample up to 4096 pixels for fast percentile estimation.
     const stride = Math.max(1, Math.floor(count / 4096));
     const sample = [];
     for (let i = 0; i < count; i += stride) {
@@ -891,8 +884,170 @@ function normalizeRegionInPlace(ctx, rx, ry, rw, rh, contrast = 2.0) {
 }
 
 /**
- * Detect MLBB's signature Blue/Red column header bar (`y ~ 15%..21% H`) to anchor
- * exact aspect-ratio-independent coordinates across 16:9, 19.5:9, 20:9, and 21:9 screens.
+ * Erase warm gold squad/clan tags and saturated gender icons at ORIGINAL 1x pixel
+ * resolution before upscaling so even tightly touching tags ("TLPHkaelqt.", "Ymier**TC")
+ * are cleanly removed while cool-white IGNs stay 100% intact.
+ */
+function buildCleanedNameCrop1x(img, sx, sy, cw, ch, side) {
+    const crop = document.createElement('canvas');
+    crop.width = cw;
+    crop.height = ch;
+    const ctx = crop.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
+
+    const imageData = ctx.getImageData(0, 0, cw, ch);
+    const data = imageData.data;
+    const count = cw * ch;
+    if (count === 0) {
+        return crop;
+    }
+
+    const lums = new Float32Array(count);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        lums[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+
+    const sortedLums = Array.from(lums).sort((a, b) => a - b);
+    const bgLum = sortedLums[Math.floor(sortedLums.length * 0.25)] ?? 35;
+    const fgThresh = bgLum + 24;
+    const isHighlightedBlue = side === 'blue' && bgLum > 90;
+
+    // Determine row's cool IGN reference color from the coolest 30th percentile of foreground pixels.
+    const fgRBs = [];
+    const fgGBs = [];
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        if (lums[p] < fgThresh) {
+            continue;
+        }
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const rb = r - b;
+        const gb = g - b;
+        const isIcon =
+            (!isHighlightedBlue && rb < -105 && b > 175) || (r - g > 38 && b - g > 12);
+        if (isIcon) {
+            continue;
+        }
+        fgRBs.push(rb);
+        fgGBs.push(gb);
+    }
+
+    if (fgRBs.length < 10) {
+        return crop;
+    }
+    fgRBs.sort((a, b) => a - b);
+    fgGBs.sort((a, b) => a - b);
+    const ignRB = fgRBs[Math.floor(fgRBs.length * 0.3)];
+    const ignGB = fgGBs[Math.floor(fgGBs.length * 0.3)];
+
+    // Classify every 1x vertical column as empty / clan / ign.
+    const colType = new Array(cw);
+    for (let px = 0; px < cw; px++) {
+        let warm = 0;
+        let icon = 0;
+        let ign = 0;
+        for (let py = 0; py < ch; py++) {
+            const p = py * cw + px;
+            if (lums[p] < fgThresh) {
+                continue;
+            }
+            const idx = p * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const rb = r - b;
+            const gb = g - b;
+
+            const isIcon =
+                (!isHighlightedBlue && rb < -105 && b > 175) || (r - g > 38 && b - g > 12);
+            const isWarm = isHighlightedBlue
+                ? rb - ignRB >= 28 || (rb >= 4 && gb >= -4)
+                : (rb - ignRB >= 22 && gb - ignGB >= 14) || (rb >= 4 && gb >= -4);
+
+            if (isIcon) {
+                icon++;
+            } else if (isWarm) {
+                warm++;
+            } else {
+                ign++;
+            }
+        }
+        if (warm + icon + ign === 0) {
+            colType[px] = 'empty';
+        } else if (warm + icon >= ign) {
+            colType[px] = 'clan';
+        } else {
+            colType[px] = 'ign';
+        }
+    }
+
+    const bgVal = Math.max(0, Math.min(255, Math.round(bgLum)));
+    const eraseRange = (xFrom, xTo) => {
+        for (let px = xFrom; px <= xTo; px++) {
+            for (let py = 0; py < ch; py++) {
+                const idx = (py * cw + px) * 4;
+                data[idx] = bgVal;
+                data[idx + 1] = bgVal;
+                data[idx + 2] = bgVal;
+            }
+        }
+        ctx.putImageData(imageData, 0, 0);
+    };
+
+    if (side === 'blue') {
+        let ignRun = 0;
+        let ignStart = -1;
+        let sawClan = false;
+        for (let px = 0; px < cw; px++) {
+            if (colType[px] === 'ign') {
+                if (ignRun === 0) {
+                    ignStart = px;
+                }
+                ignRun++;
+                if (ignRun >= 5) {
+                    break;
+                }
+            } else if (colType[px] === 'clan') {
+                sawClan = true;
+                ignRun = 0;
+                ignStart = -1;
+            }
+        }
+        if (sawClan && ignStart > 0 && ignStart < cw * 0.72) {
+            eraseRange(0, ignStart - 1);
+        }
+    } else {
+        let ignRun = 0;
+        let ignEnd = cw;
+        let sawClan = false;
+        for (let px = cw - 1; px >= 0; px--) {
+            if (colType[px] === 'ign') {
+                if (ignRun === 0) {
+                    ignEnd = px;
+                }
+                ignRun++;
+                if (ignRun >= 5) {
+                    break;
+                }
+            } else if (colType[px] === 'clan') {
+                sawClan = true;
+                ignRun = 0;
+                ignEnd = cw;
+            }
+        }
+        if (sawClan && ignEnd < cw - 1 && ignEnd > cw * 0.25) {
+            eraseRange(ignEnd + 1, cw - 1);
+        }
+    }
+
+    return crop;
+}
+
+/**
+ * Auto-detect MLBB's Blue/Red column header bar AND the 8 white header icons
+ * (`⚔ 💀 ✊ $` on Blue and `$ ⚔ 💀 ✊` on Red) so every column crop self-calibrates
+ * across 16:9, 18:9, 19.5:9, 20:9, 21:9, and tablet aspect ratios.
  */
 function detectScoreboardGeometry(img) {
     const w = img.naturalWidth;
@@ -935,7 +1090,6 @@ function detectScoreboardGeometry(img) {
     const barBottom = barYs[barYs.length - 1] + 1;
     const barMidDy = Math.round((barTop + barBottom) / 2) - scanYStart;
 
-    // Locate exact horizontal center where Blue transitions to Red along the bar midline.
     let centerX = cxApprox;
     const xFrom = Math.max(0, Math.round(w * 0.44));
     const xTo = Math.min(w - 1, Math.round(w * 0.56));
@@ -949,13 +1103,109 @@ function detectScoreboardGeometry(img) {
         }
     }
 
+    // Locate the 8 bright white column icons inside the Blue/Red header bar.
+    const iconStartX = Math.max(0, Math.round(centerX - h * 0.55));
+    const iconEndX = Math.min(w - 1, Math.round(centerX + h * 0.55));
+    const yIconStart = Math.max(0, barTop + 3 - scanYStart);
+    const yIconEnd = Math.min(scanH - 1, barBottom - 3 - scanYStart);
+
+    const clusters = [];
+    let inCluster = false;
+    let cStart = 0;
+
+    for (let x = iconStartX; x <= iconEndX; x++) {
+        let bright = 0;
+        for (let dy = yIconStart; dy <= yIconEnd; dy++) {
+            const idx = (dy * w + x) * 4;
+            if (band[idx] > 195 && band[idx + 1] > 195 && band[idx + 2] > 195) {
+                bright++;
+            }
+        }
+        if (bright >= 2 && !inCluster) {
+            inCluster = true;
+            cStart = x;
+        } else if (bright < 2 && inCluster) {
+            inCluster = false;
+            if (x - cStart >= 2) {
+                const mid = (cStart + x - 1) / 2;
+                const prev = clusters[clusters.length - 1];
+                if (prev && mid - prev.mid < h * 0.022) {
+                    prev.end = x - 1;
+                    prev.mid = (prev.start + prev.end) / 2;
+                } else {
+                    clusters.push({ start: cStart, end: x - 1, mid });
+                }
+            }
+        }
+    }
+
+    const leftIcons = clusters.filter((c) => c.mid < centerX - h * 0.08).sort((a, b) => a.mid - b.mid);
+    const rightIcons = clusters.filter((c) => c.mid > centerX + h * 0.08).sort((a, b) => a.mid - b.mid);
+
+    const aspect = w / h;
+    const defaultShift = aspect > 2.0 ? 0.396 : 0.326;
+    const defaultGold = aspect > 2.0 ? 0.238 : 0.168;
+
+    const blueFour = leftIcons.length >= 4 ? leftIcons.slice(-4) : null;
+    const redFour = rightIcons.length >= 4 ? rightIcons.slice(0, 4) : null;
+
+    const blueK = blueFour ? blueFour[0].mid : centerX - h * defaultShift;
+    const blueGold = blueFour ? blueFour[3].mid : centerX - h * defaultGold;
+    const redGold = redFour ? redFour[0].mid : centerX + h * defaultGold;
+    const redA = redFour ? redFour[3].mid : centerX + h * defaultShift;
+
+    const blueMedalCenter = centerX + (blueGold - centerX) * 0.45;
+    const redMedalCenter = centerX + (redGold - centerX) * 0.45;
+
+    const rowH = h * 0.1288;
+
+    // Detect crimson-red MVP ribbon pixel density in each side's 5 medal slots.
+    const detectMvpRow = (medalCenterX) => {
+        const mx0 = Math.max(0, Math.round(medalCenterX - h * 0.045));
+        const mx1 = Math.min(w - 1, Math.round(medalCenterX + h * 0.045));
+        const mw = Math.max(1, mx1 - mx0 + 1);
+        let bestRow = -1;
+        let bestRed = 0;
+
+        for (let r = 0; r < 5; r++) {
+            const my0 = Math.max(0, Math.round(barBottom + r * rowH + 0.44 * rowH));
+            const my1 = Math.min(h - 1, Math.round(barBottom + r * rowH + 0.72 * rowH));
+            const mh = Math.max(1, my1 - my0 + 1);
+            const medalData = ctx.getImageData(mx0, my0, mw, mh).data;
+            let redCount = 0;
+            for (let i = 0; i < medalData.length; i += 4) {
+                if (
+                    medalData[i] > 135 &&
+                    medalData[i] - medalData[i + 1] > 55 &&
+                    medalData[i] - medalData[i + 2] > 55
+                ) {
+                    redCount++;
+                }
+            }
+            if (redCount > bestRed) {
+                bestRed = redCount;
+                bestRow = r;
+            }
+        }
+
+        return bestRed >= 15 ? bestRow : -1;
+    };
+
     return {
         w,
         h,
         centerX,
         barTop,
         barBottom,
-        rowH: h * 0.1288,
+        rowH,
+        blueK,
+        blueGold,
+        redGold,
+        redA,
+        blueMedalCenter,
+        redMedalCenter,
+        blueMvpRow: detectMvpRow(blueMedalCenter),
+        redMvpRow: detectMvpRow(redMedalCenter),
     };
 }
 
@@ -986,24 +1236,19 @@ function renderSingleBoxCanvas(img, sx, sy, sw, sh, scale = 3.0, contrast = 1.9)
     return { canvas, width: canvas.width, height: canvas.height };
 }
 
-/**
- * Stack ONLY the clean text slice of all 5 player rows vertically onto a single
- * white-padded canvas, normalizing each row independently so highlighted rows
- * (player's own cyan highlight) and dark navy rows both produce crisp black text.
- */
-function renderStackedRowsCanvas(
+function renderStackedAbsRowsCanvas(
     img,
     geom,
-    dxStart,
-    dxEnd,
+    sxAbs,
+    exAbs,
     yOffStart,
     yOffEnd,
     scale = 4.0,
     contrast = 2.1,
-    keepColor = false,
+    eraseClanSide = '',
 ) {
-    const sx = Math.max(0, Math.min(geom.w - 1, Math.round(geom.centerX + dxStart * geom.h)));
-    const ex = Math.max(sx + 1, Math.min(geom.w, Math.round(geom.centerX + dxEnd * geom.h)));
+    const sx = Math.max(0, Math.min(geom.w - 1, Math.round(sxAbs)));
+    const ex = Math.max(sx + 1, Math.min(geom.w, Math.round(exAbs)));
     const cw = ex - sx;
     const ch = Math.max(1, Math.round((yOffEnd - yOffStart) * geom.rowH));
 
@@ -1025,7 +1270,7 @@ function renderStackedRowsCanvas(
     ctx.imageSmoothingQuality = 'high';
 
     let colorCtx = null;
-    if (keepColor) {
+    if (eraseClanSide) {
         const colorCanvas = document.createElement('canvas');
         colorCanvas.width = canvas.width;
         colorCanvas.height = canvas.height;
@@ -1039,9 +1284,14 @@ function renderStackedRowsCanvas(
     for (let r = 0; r < 5; r++) {
         const sy = Math.max(0, Math.min(geom.h - ch, Math.round(geom.barBottom + r * geom.rowH + yOffStart * geom.rowH)));
         const dy = padY + r * rowPitch;
-        ctx.drawImage(img, sx, sy, cw, ch, padX, dy, dw, dh);
-        if (colorCtx) {
-            colorCtx.drawImage(img, sx, sy, cw, ch, padX, dy, dw, dh);
+        if (eraseClanSide) {
+            const clean1x = buildCleanedNameCrop1x(img, sx, sy, cw, ch, eraseClanSide);
+            ctx.drawImage(clean1x, 0, 0, cw, ch, padX, dy, dw, dh);
+            if (colorCtx) {
+                colorCtx.drawImage(clean1x, 0, 0, cw, ch, padX, dy, dw, dh);
+            }
+        } else {
+            ctx.drawImage(img, sx, sy, cw, ch, padX, dy, dw, dh);
         }
         normalizeRegionInPlace(ctx, padX, dy, dw, dh, contrast);
     }
@@ -1065,15 +1315,19 @@ function finalizePostMatchStats({
     const detectedBlueKda = bluePlayers.filter((p) => p._hasKda).length;
     const detectedRedKda = redPlayers.filter((p) => p._hasKda).length;
 
-    // Prefer header kills unless missing or clearly smaller than summed individual kills.
-    const blueKills =
-        headerBlueKills !== null && (detectedBlueKda < 5 || headerBlueKills >= sumBlueKills)
-            ? headerBlueKills
-            : sumBlueKills;
-    const redKills =
-        headerRedKills !== null && (detectedRedKda < 5 || headerRedKills >= sumRedKills)
-            ? headerRedKills
-            : sumRedKills;
+    // When all 5 players' KDA were read cleanly, trust sum(kills) if header kill count is missing or wildly off.
+    const resolveTeamKills = (headerKills, sumKills, detectedCount) => {
+        if (headerKills === null) {
+            return sumKills;
+        }
+        if (detectedCount === 5 && (headerKills < sumKills || headerKills - sumKills > 3)) {
+            return sumKills;
+        }
+        return headerKills;
+    };
+
+    const blueKills = resolveTeamKills(headerBlueKills, sumBlueKills, detectedBlueKda);
+    const redKills = resolveTeamKills(headerRedKills, sumRedKills, detectedRedKda);
 
     const resolvedWinner =
         winnerSide ?? (blueKills > redKills ? 'blue' : redKills > blueKills ? 'red' : 'blue');
@@ -1100,7 +1354,7 @@ function finalizePostMatchStats({
                 gold_total: p.gold_total,
                 max_level: p.max_level,
                 score: p.score,
-                is_mvp: p.is_mvp,
+                is_mvp: isWinningSide ? Boolean(p.is_mvp) : false,
                 hero_hurt_rate: p.hero_hurt_rate,
                 fight_rate: fightRate,
             };
@@ -1132,44 +1386,48 @@ function finalizePostMatchStats({
 }
 
 async function runPrecisionGridOcr(worker, PSM, img, geom, context, onProgress) {
-    const recognizeStrip = async (strip, psm, whitelist = '') => {
+    const recognizeBox = async (box, psm, whitelist = '') => {
         await worker.setParameters({
             tessedit_pageseg_mode: psm,
             tessedit_char_whitelist: whitelist,
             preserve_interword_spaces: '1',
         });
-        const res = await worker.recognize(strip.canvas, {}, { text: true, blocks: true });
+        const res = await worker.recognize(box.canvas, {}, { text: true, blocks: true });
         return {
             text: res?.data?.text || '',
             words: extractWordsFromPage(res?.data),
         };
     };
 
+    const h = geom.h;
+    const blueGoldRight = Math.min(geom.blueGold + h * 0.04, geom.blueMedalCenter - h * 0.044);
+    const redGoldLeft = Math.max(geom.redGold - h * 0.04, geom.redMedalCenter + h * 0.044);
+
     onProgress?.('Membaca header, skor kill & durasi...');
     const bannerCrop = renderSingleBoxCanvas(
         img,
-        geom.centerX - geom.h * 0.5,
-        geom.h * 0.02,
-        geom.h * 1.0,
-        Math.max(10, geom.barTop - geom.h * 0.02),
+        geom.centerX - h * 0.5,
+        h * 0.02,
+        h * 1.0,
+        Math.max(10, geom.barTop - h * 0.02),
         2.5,
         1.9,
     );
-    const bannerOcr = await recognizeStrip(bannerCrop, PSM.SINGLE_LINE);
+    const bannerOcr = await recognizeBox(bannerCrop, PSM.SINGLE_LINE);
 
     const durationCrop = renderSingleBoxCanvas(
         img,
-        geom.centerX + geom.h * 0.28,
-        Math.max(0, geom.barTop - geom.h * 0.058),
-        geom.w - (geom.centerX + geom.h * 0.28),
-        geom.h * 0.058,
+        geom.centerX + h * 0.26,
+        Math.max(0, geom.barTop - h * 0.06),
+        geom.w - (geom.centerX + h * 0.26),
+        h * 0.06,
         4.0,
         2.0,
     );
-    const durationOcr = await recognizeStrip(durationCrop, PSM.SINGLE_LINE);
+    const durationOcr = await recognizeBox(durationCrop, PSM.SINGLE_LINE);
 
-    const footerCrop = renderSingleBoxCanvas(img, 0, geom.h * 0.945, geom.w * 0.42, geom.h * 0.055, 4.0, 2.0);
-    const footerOcr = await recognizeStrip(footerCrop, PSM.SINGLE_LINE);
+    const footerCrop = renderSingleBoxCanvas(img, 0, h * 0.954, geom.w * 0.42, h * 0.046, 4.5, 2.0);
+    const footerOcr = await recognizeBox(footerCrop, PSM.SINGLE_LINE, 'BattleIDbattleid0123456789 ');
 
     const quickMatchId = extractMatchIdFromText(`${bannerOcr.text}\n${durationOcr.text}\n${footerOcr.text}`);
     if (quickMatchId) {
@@ -1180,36 +1438,73 @@ async function runPrecisionGridOcr(worker, PSM, img, geom, context, onProgress) 
         };
     }
 
+    const header = parseHeaderStats(bannerOcr.text, bannerOcr.words, bannerCrop.width);
+    const gameTime = parseDurationSeconds(durationOcr.text) || header.gameTime;
+    const battleId = extractBattleIdFromText(`${footerOcr.text}\n${durationOcr.text}`) || '';
+
     onProgress?.('Membaca K/D/A & Gold Tim Blue...');
-    const blueKdaStrip = renderStackedRowsCanvas(img, geom, -0.412, -0.19, 0.08, 0.44, 4.0, 2.1);
-    const blueKdaOcr = await recognizeStrip(blueKdaStrip, PSM.SINGLE_BLOCK, '0123456789/.,kK ');
+    const blueKdaStrip = renderStackedAbsRowsCanvas(
+        img,
+        geom,
+        geom.blueK - h * 0.017,
+        blueGoldRight,
+        0.08,
+        0.44,
+        4.0,
+        2.1,
+    );
+    const blueKdaOcr = await recognizeBox(blueKdaStrip, PSM.SINGLE_BLOCK, '0123456789/.,kK ');
     const blueKdaLines = groupStackedWordsByRow(blueKdaOcr.words, blueKdaStrip.padY, blueKdaStrip.rowPitch);
 
     onProgress?.('Membaca K/D/A & Gold Tim Red...');
-    const redKdaStrip = renderStackedRowsCanvas(img, geom, 0.19, 0.412, 0.08, 0.44, 4.0, 2.1);
-    const redKdaOcr = await recognizeStrip(redKdaStrip, PSM.SINGLE_BLOCK, '0123456789/.,kK ');
+    const redKdaStrip = renderStackedAbsRowsCanvas(
+        img,
+        geom,
+        redGoldLeft,
+        geom.redA + h * 0.017,
+        0.08,
+        0.44,
+        4.0,
+        2.1,
+    );
+    const redKdaOcr = await recognizeBox(redKdaStrip, PSM.SINGLE_BLOCK, '0123456789/.,kK ');
     const redKdaLines = groupStackedWordsByRow(redKdaOcr.words, redKdaStrip.padY, redKdaStrip.rowPitch);
 
     onProgress?.('Membaca rating, MVP & level...');
-    const blueScoreStrip = renderStackedRowsCanvas(img, geom, -0.132, -0.058, 0.72, 0.94, 4.5, 2.1);
-    const blueScoreOcr = await recognizeStrip(blueScoreStrip, PSM.SINGLE_BLOCK, '0123456789. ');
-    const blueScoreLines = groupStackedWordsByRow(blueScoreOcr.words, blueScoreStrip.padY, blueScoreStrip.rowPitch);
+    const blueScores = [];
+    const redScores = [];
+    const blueLevels = [];
+    const redLevels = [];
 
-    const redScoreStrip = renderStackedRowsCanvas(img, geom, 0.058, 0.132, 0.72, 0.94, 4.5, 2.1);
-    const redScoreOcr = await recognizeStrip(redScoreStrip, PSM.SINGLE_BLOCK, '0123456789. ');
-    const redScoreLines = groupStackedWordsByRow(redScoreOcr.words, redScoreStrip.padY, redScoreStrip.rowPitch);
+    for (let r = 0; r < 5; r++) {
+        const syScore = geom.barBottom + r * geom.rowH + 0.74 * geom.rowH;
+        const shScore = 0.21 * geom.rowH;
+        const bScoreCell = renderSingleBoxCanvas(img, geom.blueMedalCenter - h * 0.042, syScore, h * 0.084, shScore, 4.5, 2.1);
+        const rScoreCell = renderSingleBoxCanvas(img, geom.redMedalCenter - h * 0.042, syScore, h * 0.084, shScore, 4.5, 2.1);
+        blueScores.push(parseScoreToken((await recognizeBox(bScoreCell, PSM.SINGLE_LINE, '0123456789.')).text));
+        redScores.push(parseScoreToken((await recognizeBox(rScoreCell, PSM.SINGLE_LINE, '0123456789.')).text));
 
-    const blueLevelStrip = renderStackedRowsCanvas(img, geom, -0.822, -0.735, 0.72, 0.96, 4.5, 2.1);
-    const blueLevelOcr = await recognizeStrip(blueLevelStrip, PSM.SINGLE_BLOCK, '0123456789 ');
-    const blueLevelLines = groupStackedWordsByRow(blueLevelOcr.words, blueLevelStrip.padY, blueLevelStrip.rowPitch);
-
-    const redLevelStrip = renderStackedRowsCanvas(img, geom, 0.735, 0.822, 0.72, 0.96, 4.5, 2.1);
-    const redLevelOcr = await recognizeStrip(redLevelStrip, PSM.SINGLE_BLOCK, '0123456789 ');
-    const redLevelLines = groupStackedWordsByRow(redLevelOcr.words, redLevelStrip.padY, redLevelStrip.rowPitch);
+        const syLvl = geom.barBottom + r * geom.rowH + 0.72 * geom.rowH;
+        const shLvl = 0.25 * geom.rowH;
+        const bLvlCell = renderSingleBoxCanvas(img, geom.blueK - h * 0.415, syLvl, h * 0.105, shLvl, 4.5, 2.1);
+        const rLvlCell = renderSingleBoxCanvas(img, geom.redA + h * 0.31, syLvl, h * 0.105, shLvl, 4.5, 2.1);
+        blueLevels.push(parseLevelToken((await recognizeBox(bLvlCell, PSM.SINGLE_LINE, '0123456789')).text, gameTime));
+        redLevels.push(parseLevelToken((await recognizeBox(rLvlCell, PSM.SINGLE_LINE, '0123456789')).text, gameTime));
+    }
 
     onProgress?.('Membaca nama pemain (IGN)...');
-    const blueNameStrip = renderStackedRowsCanvas(img, geom, -0.648, -0.415, 0.06, 0.44, 3.5, 2.0, true);
-    const blueNameOcr = await recognizeStrip(blueNameStrip, PSM.SINGLE_BLOCK);
+    const blueNameStrip = renderStackedAbsRowsCanvas(
+        img,
+        geom,
+        geom.blueK - h * 0.26,
+        geom.blueK - h * 0.02,
+        0.06,
+        0.44,
+        3.5,
+        2.0,
+        'blue',
+    );
+    const blueNameOcr = await recognizeBox(blueNameStrip, PSM.SINGLE_BLOCK);
     const blueNameLines = groupStackedWordObjectsByRow(
         blueNameOcr.words,
         blueNameStrip.padY,
@@ -1224,8 +1519,18 @@ async function runPrecisionGridOcr(worker, PSM, img, geom, context, onProgress) 
         ),
     );
 
-    const redNameStrip = renderStackedRowsCanvas(img, geom, 0.415, 0.675, 0.06, 0.44, 3.5, 2.0, true);
-    const redNameOcr = await recognizeStrip(redNameStrip, PSM.SINGLE_BLOCK);
+    const redNameStrip = renderStackedAbsRowsCanvas(
+        img,
+        geom,
+        geom.redA + h * 0.02,
+        geom.redA + h * 0.265,
+        0.06,
+        0.44,
+        3.5,
+        2.0,
+        'red',
+    );
+    const redNameOcr = await recognizeBox(redNameStrip, PSM.SINGLE_BLOCK);
     const redNameLines = groupStackedWordObjectsByRow(
         redNameOcr.words,
         redNameStrip.padY,
@@ -1240,11 +1545,9 @@ async function runPrecisionGridOcr(worker, PSM, img, geom, context, onProgress) 
         ),
     );
 
-    const buildRows = (side, kdaLines, scoreLines, levelLines, nameLines) =>
+    const buildRows = (side, kdaLines, scores, levels, nameLines, mvpRow) =>
         [0, 1, 2, 3, 4].map((idx) => {
             const kda = parseKdaGoldRowText(kdaLines[idx], side);
-            const score = parseScoreToken(scoreLines[idx]);
-            const maxLevel = parseLevelToken(levelLines[idx]);
             const ocrName = cleanOcrIgn(nameLines[idx]);
             return {
                 ocrName,
@@ -1252,25 +1555,24 @@ async function runPrecisionGridOcr(worker, PSM, img, geom, context, onProgress) 
                 deadNum: kda.deadNum,
                 assistNum: kda.assistNum,
                 goldTotal: kda.goldTotal,
-                maxLevel,
-                score,
-                isMvp: false,
+                maxLevel: levels[idx],
+                score: scores[idx],
+                isMvp: mvpRow === idx,
                 heroHurtRate: 0,
             };
         });
 
+    const defaultFallbackLvl = gameTime >= 900 ? 15 : gameTime >= 600 ? 12 : 10;
     const bluePlayers = attachRosterAndPicks(
-        buildRows('blue', blueKdaLines, blueScoreLines, blueLevelLines, blueNameLines),
+        buildRows('blue', blueKdaLines, blueScores, blueLevels, blueNameLines, geom.blueMvpRow),
         { players: context.bluePlayers || [], picks: context.bluePicks || [] },
+        defaultFallbackLvl,
     );
     const redPlayers = attachRosterAndPicks(
-        buildRows('red', redKdaLines, redScoreLines, redLevelLines, redNameLines),
+        buildRows('red', redKdaLines, redScores, redLevels, redNameLines, geom.redMvpRow),
         { players: context.redPlayers || [], picks: context.redPicks || [] },
+        defaultFallbackLvl,
     );
-
-    const header = parseHeaderStats(bannerOcr.text, bannerOcr.words, bannerCrop.width);
-    const gameTime = parseDurationSeconds(durationOcr.text) || header.gameTime;
-    const battleId = extractBattleIdFromText(`${footerOcr.text}\n${durationOcr.text}`) || '';
 
     const rawText = [
         bannerOcr.text,

@@ -68,17 +68,24 @@ export default function ScreenshotStatsModal({
 }) {
     const [form, setForm] = useState(() => buildInitialForm(initialData, blueDefaults, redDefaults));
     const [zoomPreview, setZoomPreview] = useState(false);
+    const [heroesEdited, setHeroesEdited] = useState(false);
+    const [swappedCount, setSwappedCount] = useState(0);
 
     useEffect(() => {
         if (open) {
             setForm(buildInitialForm(initialData, blueDefaults, redDefaults));
             setZoomPreview(false);
+            setHeroesEdited(false);
+            setSwappedCount(0);
         }
         // Only reset form when modal opens or receives a new game/OCR snapshot.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, gameNumber, initialData]);
 
     const updatePlayer = (side, index, field, value) => {
+        if (field === 'local_hero_id') {
+            setHeroesEdited(true);
+        }
         const key = side === 'blue' ? 'blue_players' : 'red_players';
         setForm((prev) => {
             const list = [...prev[key]];
@@ -120,6 +127,8 @@ export default function ScreenshotStatsModal({
     };
 
     const handleSwapTeams = () => {
+        const keepDraftPicksBySide = detectedKdaCount !== null && !heroesEdited;
+        setSwappedCount((prev) => prev + 1);
         setForm((prev) => ({
             ...prev,
             winner_side: prev.winner_side === 'blue' ? 'red' : 'blue',
@@ -127,11 +136,17 @@ export default function ScreenshotStatsModal({
             red_kills: prev.blue_kills,
             blue_players: prev.red_players.map((p, idx) => ({
                 ...p,
-                local_hero_id: blueDefaults.picks?.[idx] ? String(blueDefaults.picks[idx]) : p.local_hero_id,
+                local_hero_id:
+                    keepDraftPicksBySide && blueDefaults.picks?.[idx]
+                        ? String(blueDefaults.picks[idx])
+                        : p.local_hero_id,
             })),
             red_players: prev.blue_players.map((p, idx) => ({
                 ...p,
-                local_hero_id: redDefaults.picks?.[idx] ? String(redDefaults.picks[idx]) : p.local_hero_id,
+                local_hero_id:
+                    keepDraftPicksBySide && redDefaults.picks?.[idx]
+                        ? String(redDefaults.picks[idx])
+                        : p.local_hero_id,
             })),
         }));
     };
@@ -347,7 +362,7 @@ export default function ScreenshotStatsModal({
             footer={
                 <>
                     <Button type="button" size="sm" onClick={handleSwapTeams}>
-                        Tukar Sisi Blue ↔ Red
+                        ⇄ Tukar Tim (Blue ↔ Red)
                     </Button>
                     <Button type="button" size="sm" onClick={handleRecalculateDerived}>
                         Hitung Ulang Kill &amp; TF%
@@ -471,14 +486,29 @@ export default function ScreenshotStatsModal({
                             </div>
                         </div>
 
-                        {form.battle_id && (
-                            <div className="col-span-2 flex items-center gap-2 text-[11px] text-[var(--text-muted)] sm:col-span-4">
-                                <span>Battle ID terdeteksi:</span>
-                                <code className="rounded bg-[var(--surface-2)] px-1.5 py-0.5 font-mono text-[var(--text)]">
-                                    {form.battle_id}
-                                </code>
+                        <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 sm:col-span-4">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                                {form.battle_id && (
+                                    <>
+                                        <span>Battle ID:</span>
+                                        <code className="rounded bg-[var(--surface-2)] px-1.5 py-0.5 font-mono text-[var(--text)]">
+                                            {form.battle_id}
+                                        </code>
+                                    </>
+                                )}
+                                {swappedCount % 2 === 1 && (
+                                    <Badge variant="live">Tim Blue ↔ Red ditukar</Badge>
+                                )}
                             </div>
-                        )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <Button type="button" size="sm" onClick={handleSwapTeams}>
+                                    ⇄ Tukar Tim (Blue ↔ Red)
+                                </Button>
+                                <Button type="button" size="sm" onClick={handleRecalculateDerived}>
+                                    Hitung Ulang Kill &amp; TF%
+                                </Button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 

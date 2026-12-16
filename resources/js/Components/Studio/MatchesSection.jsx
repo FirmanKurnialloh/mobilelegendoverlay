@@ -3,6 +3,7 @@ import LogoImage from '../LogoImage';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { Input } from '../ui/Input';
 import { Table, TableCell, TableHead, TableWrapper } from '../ui/Table';
 
 export default function MatchesSection({
@@ -15,6 +16,7 @@ export default function MatchesSection({
     onClearBracket,
     onResetMatches,
     onActivateMatch,
+    onUpdateMatchScore,
     onDeleteMatch,
 }) {
     const [importing, setImporting] = useState(false);
@@ -23,7 +25,38 @@ export default function MatchesSection({
     const [seeding, setSeeding] = useState('order');
     const [roundFormats, setRoundFormats] = useState({});
     const [generating, setGenerating] = useState(false);
+    const [editingScoreId, setEditingScoreId] = useState(null);
+    const [blueScoreInput, setBlueScoreInput] = useState('0');
+    const [redScoreInput, setRedScoreInput] = useState('0');
+    const [savingScore, setSavingScore] = useState(false);
     const fileInputRef = useRef(null);
+
+    const startEditScore = (item) => {
+        setEditingScoreId(item.id);
+        setBlueScoreInput(String(item.blue_series_score ?? 0));
+        setRedScoreInput(String(item.red_series_score ?? 0));
+    };
+
+    const cancelEditScore = () => {
+        setEditingScoreId(null);
+    };
+
+    const saveEditScore = async (item) => {
+        if (!onUpdateMatchScore) {
+            return;
+        }
+        const blue = Math.max(0, Math.min(4, Math.round(Number(blueScoreInput || 0))));
+        const red = Math.max(0, Math.min(4, Math.round(Number(redScoreInput || 0))));
+        setSavingScore(true);
+        try {
+            const ok = await onUpdateMatchScore(item, blue, red);
+            if (ok) {
+                setEditingScoreId(null);
+            }
+        } finally {
+            setSavingScore(false);
+        }
+    };
 
     const hasBracket = (matches || []).some((item) => item.bracket_round);
     const teamIds = selectedTeamIds ?? teams.map((team) => team.id);
@@ -242,7 +275,56 @@ export default function MatchesSection({
                                                 </div>
                                             </TableCell>
                                             <TableCell className="tabular font-bold">
-                                                {item.blue_series_score} - {item.red_series_score}
+                                                {editingScoreId === item.id ? (
+                                                    <div className="inline-flex items-center gap-1">
+                                                        <Input
+                                                            small
+                                                            type="number"
+                                                            min="0"
+                                                            max="4"
+                                                            value={blueScoreInput}
+                                                            onChange={(e) => setBlueScoreInput(e.target.value)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter') {
+                                                                    e.preventDefault();
+                                                                    saveEditScore(item);
+                                                                } else if (e.key === 'Escape') {
+                                                                    cancelEditScore();
+                                                                }
+                                                            }}
+                                                            aria-label={`Skor Blue ${item.label}`}
+                                                            className="tabular w-12 px-1.5 text-center text-[var(--blue)]"
+                                                        />
+                                                        <span className="text-[var(--text-muted)]">-</span>
+                                                        <Input
+                                                            small
+                                                            type="number"
+                                                            min="0"
+                                                            max="4"
+                                                            value={redScoreInput}
+                                                            onChange={(e) => setRedScoreInput(e.target.value)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter') {
+                                                                    e.preventDefault();
+                                                                    saveEditScore(item);
+                                                                } else if (e.key === 'Escape') {
+                                                                    cancelEditScore();
+                                                                }
+                                                            }}
+                                                            aria-label={`Skor Red ${item.label}`}
+                                                            className="tabular w-12 px-1.5 text-center text-[var(--red)]"
+                                                        />
+                                                    </div>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => startEditScore(item)}
+                                                        title="Klik untuk edit skor"
+                                                        className="rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-2)]"
+                                                    >
+                                                        {item.blue_series_score} - {item.red_series_score}
+                                                    </button>
+                                                )}
                                             </TableCell>
                                             <TableCell>
                                                 <div className="flex items-center gap-2">
@@ -270,20 +352,48 @@ export default function MatchesSection({
                                             </TableCell>
                                             <TableCell className="whitespace-nowrap text-right">
                                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                                    <Button
-                                                        size="sm"
-                                                        variant={isCurrent ? 'primary' : 'default'}
-                                                        onClick={() => onActivateMatch(item.slug || item.id)}
-                                                    >
-                                                        {isCurrent ? 'Sedang Live (Buka)' : 'Aktifkan di Live Console'}
-                                                    </Button>
-                                                    <Button
-                                                        size="sm"
-                                                        variant="danger"
-                                                        onClick={() => onDeleteMatch?.(item)}
-                                                    >
-                                                        Hapus
-                                                    </Button>
+                                                    {editingScoreId === item.id ? (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="primary"
+                                                                disabled={savingScore}
+                                                                onClick={() => saveEditScore(item)}
+                                                            >
+                                                                {savingScore ? 'Menyimpan...' : 'Simpan Skor'}
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                disabled={savingScore}
+                                                                onClick={cancelEditScore}
+                                                            >
+                                                                Batal
+                                                            </Button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={() => startEditScore(item)}
+                                                            >
+                                                                Edit Skor
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                variant={isCurrent ? 'primary' : 'default'}
+                                                                onClick={() => onActivateMatch(item.slug || item.id)}
+                                                            >
+                                                                {isCurrent ? 'Sedang Live (Buka)' : 'Aktifkan di Live Console'}
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="danger"
+                                                                onClick={() => onDeleteMatch?.(item)}
+                                                            >
+                                                                Hapus
+                                                            </Button>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </TableCell>
                                         </tr>
